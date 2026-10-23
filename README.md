@@ -69,7 +69,8 @@ Proyecto sonido Iglesia/
 cd Proyecto_sonido_iglesia
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+python scripts/reset_db.py
+pip install fastapi uvicorn sqlalchemy pydantic
 ```
 
 **Requisitos**: Python 3.10+

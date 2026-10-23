@@ -15,6 +15,7 @@ export interface Instrument {
   id: string;
   name: string;
   isActive: boolean;
+  updatedAt: number
 }
 
 export interface Ticket {
@@ -27,6 +28,7 @@ export interface Ticket {
   status: TicketStatus;
   createdAt: number;
   updatedAt: number;
+  assignedTo: string;
 }
 
 export interface User{
@@ -36,6 +38,15 @@ export interface User{
   instrumentId?: string;
   instrumentName?: string;
   role: UserRole;
+}
+
+export interface Mixer{
+  id: string;
+  name: string;
+  ip_address: string;
+  port: number;
+  auto_mode: boolean;
+  bus_available: number;
 }
 
 export interface PredefinedProblem {

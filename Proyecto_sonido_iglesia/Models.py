@@ -8,6 +8,15 @@ class InstrumentBase(BaseModel):
   id: str
   name: str
   isActive: bool
+  channel: Optional[int] = None
+
+class MixerBase(BaseModel):
+  id: str
+  name: str
+  ip_address: str
+  port: int
+  auto_mode: bool
+  bus_available: int
 
 class TicketBase(BaseModel):
   id: str
@@ -27,6 +36,7 @@ class UserBase(BaseModel):
   isActive: bool
   instrumentId: Optional[str] = None
   role: str
+  aux_bus: Optional[int] = None
 
 class Response(BaseModel):
     data: object
@@ -42,6 +52,9 @@ class Ticket(TicketBase):
 class User(UserBase):
   model_config = ConfigDict(from_attributes=True)
 
+class Mixer(MixerBase):
+  model_config = ConfigDict(from_attributes=True)
+
 # DB creation Base
 class DBInstrument(Base):
   __tablename__ = "instruments"
@@ -49,6 +62,7 @@ class DBInstrument(Base):
   id = Column(String, primary_key=True, index=True)
   name = Column(String)
   isActive = Column(Boolean)
+  channel = Column(Integer, nullable=True)
 
 class DBTicket(Base):
   __tablename__ = "tickets"
@@ -70,3 +84,13 @@ class DBUser(Base):
   isActive = Column(Boolean)
   instrumentId = Column(String, nullable=True)
   role = Column(String)
+  aux_bus = Column(Integer, nullable=True)
+
+class DBMixer(Base):
+  __tablename__ = "mixers"
+  id = Column(String, primary_key=True, index=True)
+  name = Column(String)
+  auto_mode = Column(Boolean)
+  port = Column(Integer)
+  ip_address = Column(String)
+  bus_available = Column(Integer)
