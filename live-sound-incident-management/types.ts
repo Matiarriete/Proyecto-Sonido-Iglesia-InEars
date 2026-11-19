@@ -1,4 +1,3 @@
-
 export enum UserRole {
   INTERPRETE = 'INTERPRETE',
   TECNICO = 'TECNICO',
@@ -9,13 +8,18 @@ export enum TicketStatus {
   RESUELTO = 'Resuelto',
   CERRADO = 'Cerrado',
   ASIGNADO = 'Asignado',
+  AJUSTANDO = 'Ajustando',
+  ESCALADO = 'Escalado',
 }
+
+export type AutoState = 'none' | 'adjusting' | 'resolved' | 'escalated' | 'disabled';
 
 export interface Instrument {
   id: string;
   name: string;
   isActive: boolean;
-  updatedAt: number
+  updatedAt?: number;
+  channel?: number | null;
 }
 
 export interface Ticket {
@@ -23,33 +27,84 @@ export interface Ticket {
   performerId: string;
   performerName: string;
   problem: string;
-  instrumentId?: string;
-  instrumentName?: string;
+  instrumentId?: string | null;
+  instrumentName?: string | null;
   status: TicketStatus;
   createdAt: number;
   updatedAt: number;
-  assignedTo: string;
+  assignedTo?: string | null;
+
+  // Lazo automático
+  auto_state?: AutoState | null;
+  attempts?: number;
+  max_attempts?: number;
+  step_db?: number;
+  target_channel?: number | null;
+  target_bus?: number | null;
+  escalation_reason?: string | null;
+  last_action_at?: number | null;
+  priority?: string;
+  mixer_id?: string | null;
 }
 
-export interface User{
+export interface User {
   id: string;
-  name:string;
+  name: string;
   isActive: boolean;
-  instrumentId?: string;
-  instrumentName?: string;
+  instrumentId?: string | null;
+  instrumentName?: string | null;
   role: UserRole;
+  aux_bus?: number | null;
 }
 
-export interface Mixer{
+export interface Mixer {
   id: string;
   name: string;
   ip_address: string;
   port: number;
   auto_mode: boolean;
   bus_available: number;
+  model: string;
+  step_db: number;
+  max_attempts: number;
+  min_db: number;
+  max_db: number;
+}
+
+export interface MixerAction {
+  id: string;
+  ticket_id?: string | null;
+  mixer_id: string;
+  channel: number;
+  bus: number;
+  address: string;
+  level_before: number;
+  level_after: number;
+  db_delta: number;
+  attempt: number;
+  applied_at: number;
+  reverted_at?: number | null;
+  error?: string | null;
+  actor: string;
 }
 
 export interface PredefinedProblem {
   label: string;
   type: 'generic' | 'instrument';
+}
+
+export interface MixerState {
+  channel: number;
+  bus: number;
+  level: number;
+  db: number;
+  send_on: boolean;
+}
+
+export interface ConnectionTest {
+  ok: boolean;
+  latency_ms?: number | null;
+  ip?: string;
+  port?: number;
+  error?: string;
 }

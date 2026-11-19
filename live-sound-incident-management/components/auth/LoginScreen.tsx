@@ -37,7 +37,7 @@ const LoginScreen: React.FC = () => {
           <div>
             <h2 className="text-2xl font-semibold mb-4 text-center md:text-left text-brand-accent">Performers</h2>
             <div className="space-y-4">
-              {performers.filter(u => u.isActive && u.instrumentId).map(user => <UserButton key={user.id} user={user} />)}
+              {performers.filter(u => u.isActive).map(user => <UserButton key={user.id} user={user} />)}
             </div>
           </div>
           <div>

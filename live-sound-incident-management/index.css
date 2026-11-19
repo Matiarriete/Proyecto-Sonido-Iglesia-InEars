@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+/* Paleta definida antes en el CDN de Tailwind; ahora va empaquetada
+   para que la app funcione sin conexión a internet. */
+@theme {
+  --color-brand-bg: #121212;
+  --color-brand-surface: #1e1e1e;
+  --color-brand-primary: #3b82f6;
+  --color-brand-secondary: #8b5cf6;
+  --color-brand-text: #e5e7eb;
+  --color-brand-text-secondary: #9ca3af;
+  --color-brand-accent: #f59e0b;
+  --color-brand-success: #22c55e;
+  --color-brand-danger: #ef4444;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fade-in 0.25s ease-out;
+}

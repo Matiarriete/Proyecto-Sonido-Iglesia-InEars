@@ -1,79 +1,71 @@
 # Proyecto Sonido Iglesia - InEars
 
-Sistema completo de gestión de incidentes de sonido en tiempo vivo para iglesias, con API backend en FastAPI y frontend en React/TypeScript.
+Sistema para bandas de iglesia: los músicos reportan incidencias de sonido desde
+el móvil y el técnico las gestiona en tiempo real. Cuando el problema es de
+nivel, el sistema puede **ajustar automáticamente el in-ear del músico** en una
+consola Behringer X32 o Midas M32, en pasos de 0.5 dB y pidiendo confirmación.
 
-## 📋 Estructura del Proyecto
+## Estructura
 
 ```
-Proyecto sonido Iglesia/
-├── Proyecto_sonido_iglesia/          # API Backend (FastAPI)
+.
+├── Proyecto_sonido_iglesia/        # API FastAPI + SQLite
 │   ├── main.py
-│   ├── Models.py
-│   ├── db.py
-│   ├── Responses.py
-│   ├── endpoints/
-│   │   ├── instruments.py
-│   │   ├── tickets.py
-│   │   └── users.py
-│   ├── scripts/
-│   │   └── reset_db.py
-│   └── requirements.txt
+│   ├── Models.py                   # esquemas Pydantic + tablas SQLAlchemy
+│   ├── db.py                       # engine + ensure_schema() (migración ligera)
+│   ├── mixer/                      # capa OSC
+│   │   ├── osc.py                  # codificador/decodificador OSC
+│   │   ├── transport.py            # UDP + escucha + consultas con respuesta
+│   │   ├── x32.py                  # driver X32/M32 (tabla de direcciones)
+│   │   ├── simulator.py            # X32 simulada para desarrollo/tests
+│   │   ├── registry.py             # drivers reutilizables por IP:puerto
+│   │   └── fader.py                # conversión fader 0..1 ↔ dB
+│   ├── automation/service.py       # lazo de ajuste, reglas y seguridad
+│   ├── endpoints/                  # instruments, tickets, users, mixers
+│   └── tests/                      # pytest + TestClient + simulador
 │
-└── live-sound-incident-management/   # Frontend (React + TypeScript)
-    ├── App.tsx
-    ├── index.tsx
-    ├── package.json
-    ├── tsconfig.json
-    ├── vite.config.ts
-    ├── components/
-    │   ├── auth/
-    │   ├── interprete/
-    │   ├── tecnico/
-    │   └── shared/
-    ├── context/
-    │   ├── AuthContext.tsx
-    │   └── DataContext.tsx
-    └── hooks/
-        ├── useAuth.ts
-        └── useData.ts
+├── live-sound-incident-management/ # Frontend React + TypeScript + Vite
+│   ├── components/interprete/      # incluye AutoAdjustPrompt
+│   ├── components/tecnico/         # incluye MixerManager con test/nudge
+│   └── context/DataContext.tsx     # cliente API + polling 5 s
+│
+└── docs/api-contract.md            # contrato y reglas de negocio
 ```
 
-## 🚀 Características
+## Cómo funciona el ajuste automático
 
-- **Autenticación de usuarios**: Login seguro con roles (Intérprete, Técnico)
-- **Gestión de instrumentos**: Crear, editar y administrar instrumentos disponibles
-- **Sistema de tickets**: Crear, asignar y rastrear problemas de sonido en tiempo real
-- **Dashboard técnico**: Vista completa de todos los tickets y gestión de usuarios
-- **Dashboard intérprete**: Crear y seguir el estado de sus propios tickets
-- **Persistencia local**: LocalStorage para mantener sesión activa
+1. El músico elige `Subir volumen`, `Bajar volumen` o `No me oigo`.
+2. El backend comprueba que existen:
+   - mesa con `auto_mode=true`,
+   - `Instrument.channel` (canal de la mesa),
+   - `User.aux_bus` (bus de su in-ear).
+3. Aplica **+0.5 dB** (o −0.5 dB) **solo al envío de ese canal en el bus del
+   músico** (`/ch/XX/mix/YY/level`). Nunca toca el FOH ni desmutea.
+4. El músico ve `Intento 1 de 3 · ¿Se oye bien?`:
+   - **Sí** → ticket resuelto.
+   - **No** → otro paso de 0.5 dB.
+   - Tras 3 intentos sin mejora → ticket **Escalado** al técnico, con el
+     resumen de lo aplicado y botón **Deshacer ajustes**.
+5. Si el músico no contesta, el ticket espera (no hay timeout). Si pulsa
+   **Que venga el técnico**, el ticket se escala sin deshacer lo aplicado.
 
-## 📦 Tecnologías
+El técnico solo ve el ticket en su bandeja cuando se escala (además de los
+tickets `Abierto`/`Asignado` de siempre); los tickets `Ajustando` no aparecen.
+Cada paso queda registrado en `mixer_actions`. Cuando el músico confirma que
+ya oye bien, debe cerrar el ticket desde la pantalla de verificación.
 
-### Backend
-- **FastAPI** - Framework web asincrónico
-- **SQLAlchemy** - ORM para base de datos
-- **SQLite** - Base de datos local
-- **Pydantic** - Validación de datos
-
-### Frontend
-- **React 18** - Librería UI
-- **TypeScript** - Tipado estático
-- **Vite** - Bundler moderno
-- **Tailwind CSS** - Estilos (si aplica)
-
-## 🔧 Instalación
+## Instalación
 
 ### Backend
 
 ```bash
 cd Proyecto_sonido_iglesia
-python3 -m venv .venv
-source .venv/bin/activate
-python scripts/reset_db.py
-pip install fastapi uvicorn sqlalchemy pydantic
+python -m venv .venv
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt  # añade pytest y httpx
 ```
 
-**Requisitos**: Python 3.10+
+Requisitos: Python 3.10+.
 
 ### Frontend
 
@@ -82,108 +74,92 @@ cd live-sound-incident-management
 npm install
 ```
 
-**Requisitos**: Node.js 16+
+Requisitos: Node 18+. React y Tailwind están empaquetados localmente: **no se
+necesita internet** para abrir la aplicación.
 
-## ▶️ Ejecutar el Proyecto
+## Ejecutar
 
-### Backend (API)
+### 1. Simulador (desarrollo sin mesa)
 
 ```bash
 cd Proyecto_sonido_iglesia
-source .venv/bin/activate
-uvicorn main:app --reload
+python -m mixer.simulator --port 10023
 ```
 
-La API estará disponible en: `http://localhost:8000`
+### 2. Backend
 
-### Frontend (Aplicación Web)
+```bash
+cd Proyecto_sonido_iglesia
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
+```
+
+API: `http://localhost:8000` · Documentación: `/docs` · Contrato: `/openapi.json`
+
+`ensure_schema()` crea las tablas nuevas y añade columnas nuevas a `app.db` sin
+borrar los datos existentes.
+
+### 3. Frontend
 
 ```bash
 cd live-sound-incident-management
 npm run dev
 ```
 
-La aplicación estará disponible en: `http://localhost:5173`
+Web: `http://localhost:3000`. En el técnico, pestaña **Mixers**: pon la IP de
+la mesa (o `127.0.0.1` con el simulador), puerto `10023`, activa el modo
+automático y pulsa **Probar conexión**.
 
-## 📚 Endpoints Principales
+En cada instrumento hay que asignar su canal (1–32) y en cada músico su bus
+de in-ear (1–16). Sin esos dos valores el ticket va directo al técnico.
 
-### Instrumentos
-- `GET /instruments` - Listar todos los instrumentos
-- `GET /instruments/{id}` - Obtener instrumento por ID
-- `POST /instruments` - Crear nuevo instrumento
-- `PUT /instruments/{id}` - Actualizar instrumento
+## Configuración
 
-### Tickets
-- `GET /tickets` - Listar todos los tickets (ordenados descendentemente)
-- `GET /tickets/{id}` - Obtener ticket por ID
-- `POST /tickets` - Crear nuevo ticket
-- `PUT /tickets/{id}` - Actualizar ticket
+Frontend: copia `live-sound-incident-management/.env.example` a `.env` y ajusta
+`VITE_API_URL`. Si no se define, se usa `http://<host-de-la-web>:8000`, que es
+lo habitual cuando los músicos entran desde el móvil a la IP de LAN del
+ordenador del técnico.
 
-### Usuarios
-- `GET /users` - Listar todos los usuarios
-- `GET /users/{id}` - Obtener usuario por ID
-- `POST /users` - Crear nuevo usuario
-- `PUT /users/{id}` - Actualizar usuario
+Backend: `DATABASE_URL` (por defecto `app.db` dentro de `Proyecto_sonido_iglesia`).
 
-## 🔄 Desarrollo
-
-### Resetear Base de Datos
+## Pruebas
 
 ```bash
 cd Proyecto_sonido_iglesia
-python3 scripts/reset_db.py
+python -m pytest tests -q
 ```
 
-Esto crea un backup de `app.db` y recrea las tablas según los modelos.
+Los tests arrancan una X32 simulada y comprueban: conversión dB, codificación
+OSC, lectura/escritura con verificación, primer paso automático, confirmación,
+3 intentos → escalado, deshacer, petición de técnico, envío muteado, cambio manual
+detectado y problemas no automatizables.
 
-### Variables de Entorno
-
-Crea un archivo `.env` en la raíz del backend (opcional):
-
+```bash
+cd live-sound-incident-management
+npx tsc --noEmit && npm run build
 ```
-DATABASE_URL=sqlite:///./app.db
-DEBUG=True
-```
 
-## 📝 Autenticación
+## Endpoints principales
 
-El sistema utiliza roles de usuario:
+- `GET/POST/PUT /instruments`, `/tickets`, `/users`, `/mixers`
+- `POST /tickets/{id}/confirm` · `/takeover` · `/undo`
+- `GET /tickets/{id}/actions`
+- `POST /mixers/{id}/test` · `/nudge`
+- `GET /mixers/{id}/state?channel=&bus=`
+- `GET /health`
 
-- **INTERPRETE**: Puede crear tickets sobre problemas de sonido
-- **TECNICO**: Acceso completo para gestionar tickets, usuarios e instrumentos
-- **ADMIN**: (Futuro) Permisos administrativos completos
+Detalles y reglas de negocio: [`docs/api-contract.md`](docs/api-contract.md).
 
-## 🗄️ Base de Datos
+## Estado y límites
 
-- **SQLite** local en `app.db`
-- No se sube a Git (configurado en `.gitignore`)
-- Para mantener datos entre cambios de esquema, considera usar **Alembic** para migraciones
+- X32 y M32 están soportadas (mismo protocolo OSC). MR18/XR18 **no**: la rama
+  `Cambios-automaticos-volumen` tiene código para MR18, pero usa otro puerto y
+  otro esquema de direcciones y no está integrado.
+- El backend debe estar en la misma red que la mesa para poder enviar UDP.
+- El "login" sigue siendo selección de perfil, sin contraseña: en una red de
+  iglesia se recomienda usarlo solo en la LAN del equipo técnico. Añadir PIN
+  para el rol técnico es el siguiente paso de seguridad.
+- Las peticiones HTTP de la API no están autenticadas (CORS abierto).
 
-## 🤝 Contribuciones
+## Licencia
 
-1. Fork el proyecto
-2. Crea una rama para tu feature (`git checkout -b feature/AmazingFeature`)
-3. Commit tus cambios (`git commit -m 'Add some AmazingFeature'`)
-4. Push a la rama (`git push origin feature/AmazingFeature`)
-5. Abre un Pull Request
-
-## 📧 Contacto
-
-**Autor**: Matiarriete  
-**GitHub**: [Matiarriete](https://github.com/Matiarriete)
-
-## 📄 Licencia
-
-Este proyecto está disponible bajo licencia MIT. Siéntete libre de usarlo como plantilla y adaptarlo a tus necesidades.
-
-## 🐛 Reporte de Bugs
-
-Si encuentras un bug, por favor abre un [Issue](https://github.com/Matiarriete/Proyecto-Sonido-Iglesia-InEars/issues) con:
-- Descripción del problema
-- Pasos para reproducir
-- Comportamiento esperado
-- Screenshots (si aplica)
-
----
-
-**Última actualización**: 14 de noviembre de 2025
+MIT. Autor: Matiarriete.

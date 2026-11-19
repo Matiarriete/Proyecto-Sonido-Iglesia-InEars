@@ -1,43 +1,134 @@
-from typing import List
-from fastapi import HTTPException, Depends, APIRouter
-from Models import InstrumentBase, DBTicket, Ticket, TicketBase
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from db import get_db
+
 import Responses
+from automation import AutomationBlocked
+from automation import service as automation
+from db import get_db
+from Models import (
+    ConfirmRequest,
+    DBMixerAction,
+    DBTicket,
+    MixerAction,
+    Ticket,
+    TicketBase,
+)
 
 router = APIRouter(prefix="/tickets", tags=["tickets"])
 
+# Estos campos los gestiona el lazo automático. Un PUT con datos capturados
+# por el polling no debe sobrescribirlos con valores desactualizados.
+_AUTO_FIELDS = {
+    "auto_state",
+    "attempts",
+    "max_attempts",
+    "step_db",
+    "target_channel",
+    "target_bus",
+    "escalation_reason",
+    "last_action_at",
+    "priority",
+    "mixer_id",
+}
+
+
+def _get_or_404(ticket_id: str, db: Session) -> DBTicket:
+    item = db.get(DBTicket, ticket_id)
+    if item is None:
+        raise HTTPException(
+            status_code=404, detail=f"Ticket con ID '{ticket_id}' no encontrado."
+        )
+    return item
+
+
 @router.get("/")
-def get_tickets(db=Depends(get_db)):
-  # Query ORM objects, then convert to Pydantic Ticket for the response
-  items_orm = db.query(DBTicket).order_by(DBTicket.id.desc()).all()
-  items = [Ticket.model_validate(o) for o in items_orm]
-  return Responses.set_response_items(items)
+def get_tickets(db: Session = Depends(get_db)):
+    items_orm = db.query(DBTicket).order_by(DBTicket.createdAt.desc()).all()
+    items = [Ticket.model_validate(item) for item in items_orm]
+    return Responses.set_response_items(items)
+
 
 @router.get("/{ticket_id}")
-async def get_ticket(ticket_id: str, db=Depends(get_db)):
-  item_orm = db.query(DBTicket).filter(DBTicket.id == ticket_id).first()
-  if item_orm:
-      item = Ticket.model_validate(item_orm)
-      return Responses.set_response_unique(item)
-  raise HTTPException(status_code=404, detail=f"Item con ID '{ticket_id}' no encontrado.")
+async def get_ticket(ticket_id: str, db: Session = Depends(get_db)):
+    return Responses.set_response_unique(Ticket.model_validate(_get_or_404(ticket_id, db)))
+
+
+@router.get("/{ticket_id}/actions")
+async def get_ticket_actions(ticket_id: str, db: Session = Depends(get_db)):
+    _get_or_404(ticket_id, db)
+    actions = (
+        db.query(DBMixerAction)
+        .filter(DBMixerAction.ticket_id == ticket_id)
+        .order_by(DBMixerAction.applied_at.desc())
+        .all()
+    )
+    return Responses.set_response_items(
+        [MixerAction.model_validate(action) for action in actions]
+    )
+
 
 @router.post("/")
-async def create_ticket(ticket: TicketBase, db=Depends(get_db)):
-  # With autoincrement id, the client does not provide id. Just create the ORM instance.
-  orm_inst = DBTicket(**ticket.dict())
-  db.add(orm_inst)
-  db.commit()
-  db.refresh(orm_inst)
-  return Responses.set_response_unique(Ticket.model_validate(orm_inst))
+async def create_ticket(ticket: TicketBase, db: Session = Depends(get_db)):
+    orm = DBTicket(**ticket.model_dump())
+    db.add(orm)
+    db.commit()
+    db.refresh(orm)
+
+    # Aquí arranca el lazo automático, si el ticket es elegible.
+    automation.start_auto_if_eligible(orm, db)
+    db.refresh(orm)
+    return Responses.set_response_unique(Ticket.model_validate(orm))
+
 
 @router.put("/{ticket_id}")
-async def update_ticket(ticket_id: str, ticket: TicketBase, db=Depends(get_db)):
-  item_orm = db.query(DBTicket).filter(DBTicket.id == ticket_id).first()
-  if item_orm:
-      for key, value in ticket.model_dump().items():
-          setattr(item_orm, key, value)
-      db.commit()
-      db.refresh(item_orm)
-      return Responses.set_response_unique(Ticket.model_validate(item_orm))
-  raise HTTPException(status_code=404, detail=f"Item con ID '{ticket_id}' no encontrado.")
+async def update_ticket(
+    ticket_id: str, ticket: TicketBase, db: Session = Depends(get_db)
+):
+    item = _get_or_404(ticket_id, db)
+    for key, value in ticket.model_dump().items():
+        if key in _AUTO_FIELDS:
+            continue
+        setattr(item, key, value)
+    item.updatedAt = automation.now_ms()
+    db.commit()
+    db.refresh(item)
+    return Responses.set_response_unique(Ticket.model_validate(item))
+
+
+@router.post("/{ticket_id}/confirm")
+async def confirm_ticket(
+    ticket_id: str, payload: ConfirmRequest, db: Session = Depends(get_db)
+):
+    """Respuesta del músico: ¿ha mejorado después del último ajuste?"""
+    item = _get_or_404(ticket_id, db)
+    try:
+        automation.confirm(item, payload.improved, db)
+    except AutomationBlocked as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    db.refresh(item)
+    return Responses.set_response_unique(Ticket.model_validate(item))
+
+
+@router.post("/{ticket_id}/takeover")
+async def takeover_ticket(ticket_id: str, db: Session = Depends(get_db)):
+    """El músico pide intervención: escala sin deshacer los ajustes."""
+    item = _get_or_404(ticket_id, db)
+    automation.takeover(item, db)
+    db.refresh(item)
+    return Responses.set_response_unique(Ticket.model_validate(item))
+
+
+@router.post("/{ticket_id}/undo")
+async def undo_ticket(ticket_id: str, db: Session = Depends(get_db)):
+    """Revierte todos los ajustes automáticos aplicados al ticket."""
+    item = _get_or_404(ticket_id, db)
+    try:
+        actions = automation.undo(item, db)
+    except AutomationBlocked as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    db.refresh(item)
+    return {
+        "data": Ticket.model_validate(item).model_dump(),
+        "actions": [MixerAction.model_validate(a).model_dump() for a in actions],
+        "count": len(actions),
+    }

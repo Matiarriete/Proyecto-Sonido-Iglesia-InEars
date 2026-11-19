@@ -1,95 +1,307 @@
-
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useDataContext } from '../../hooks/useData';
-import { Instrument } from '../../types';
+import { ConnectionTest, Mixer, MixerState } from '../../types';
+import { MIXER_MODELS } from '../../constants';
 
 const MixerManager: React.FC = () => {
-    const { mixers } = useDataContext();
-    // const [newInstrumentName, setNewInstrumentName] = useState('');
-    // const [editingInstrument, setEditingInstrument] = useState<Instrument | null>(null);
+  const { mixers, addMixer, updateMixer, testMixer, getMixerState, nudgeMixer } =
+    useDataContext();
+  const [editing, setEditing] = useState<Mixer | null>(null);
+  const [testResult, setTestResult] = useState<ConnectionTest | null>(null);
+  const [state, setState] = useState<MixerState | null>(null);
+  const [channel, setChannel] = useState(1);
+  const [bus, setBus] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
 
-    // const handleAddInstrument = () => {
-    //     if (newInstrumentName.trim()) {
-    //         addInstrument(newInstrumentName.trim());
-    //         setNewInstrumentName('');
-    //     }
-    // };
-    
-    // const handleUpdate = () => {
-    //     if (editingInstrument) {
-    //         updateInstrument(editingInstrument.id, editingInstrument.name, editingInstrument.isActive);
-    //         setEditingInstrument(null);
-    //     }
-    // }
+  useEffect(() => {
+    if (!editing && mixers.length > 0) {
+      setEditing({ ...mixers[0] });
+      setTestResult(null);
+      setState(null);
+    }
+  }, [mixers, editing]);
 
-    // const renderEditForm = () => {
-    //     if (!editingInstrument) return null;
-    //     return (
-    //         <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50">
-    //             <div className="bg-brand-surface p-6 rounded-lg shadow-xl w-full max-w-md">
-    //                 <h3 className="text-lg font-bold mb-4">Edit Instrument</h3>
-    //                 <input
-    //                     type="text"
-    //                     value={editingInstrument.name}
-    //                     onChange={(e) => setEditingInstrument({ ...editingInstrument, name: e.target.value })}
-    //                     className="w-full bg-gray-800 text-white p-2 rounded mb-4"
-    //                 />
-    //                 <div className="flex items-center mb-4">
-    //                     <input
-    //                         type="checkbox"
-    //                         id="isActive"
-    //                         checked={editingInstrument.isActive}
-    //                         onChange={(e) => setEditingInstrument({ ...editingInstrument, isActive: e.target.checked })}
-    //                         className="h-4 w-4 text-brand-primary bg-gray-700 border-gray-600 rounded focus:ring-brand-primary"
-    //                     />
-    //                     <label htmlFor="isActive" className="ml-2 block text-sm text-brand-text">Active</label>
-    //                 </div>
-    //                 <div className="flex justify-end space-x-2">
-    //                     <button onClick={() => setEditingInstrument(null)} className="px-4 py-2 bg-gray-600 rounded">Cancel</button>
-    //                     <button onClick={handleUpdate} className="px-4 py-2 bg-brand-primary rounded">Save</button>
-    //                 </div>
-    //             </div>
-    //         </div>
-    //     )
-    // }
+  const change = <K extends keyof Mixer>(key: K, value: Mixer[K]) => {
+    setEditing((prev) => (prev ? { ...prev, [key]: value } : prev));
+    setMessage(null);
+  };
 
+  const handleSave = async () => {
+    if (!editing) return;
+    setBusy(true);
+    try {
+      await updateMixer(editing.id, editing);
+      setMessage('Configuración guardada.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Error al guardar');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTest = async () => {
+    if (!editing) return;
+    setBusy(true);
+    try {
+      setTestResult(await testMixer(editing.id));
+    } catch (error) {
+      setTestResult({ ok: false, error: error instanceof Error ? error.message : 'Error' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRead = async () => {
+    if (!editing) return;
+    setBusy(true);
+    try {
+      setState(await getMixerState(editing.id, channel, bus));
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Error al leer la mesa');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleNudge = async (db: number) => {
+    if (!editing) return;
+    setBusy(true);
+    try {
+      setState(await nudgeMixer(editing.id, channel, bus, db));
+      setMessage(`Aplicado ${db > 0 ? '+' : ''}${db.toFixed(1)} dB.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Error al ajustar la mesa');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!editing) {
     return (
-        <div>
-            <h2 className="text-2xl font-bold mb-4">Manage Instruments</h2>
-            
-            {/* <div className="bg-brand-surface p-4 rounded-lg mb-6">
-                <h3 className="text-lg font-semibold mb-2">Add New Instrument</h3>
-                <div className="flex space-x-2">
-                    <input 
-                        type="text"
-                        value={newInstrumentName}
-                        onChange={(e) => setNewInstrumentName(e.target.value)}
-                        placeholder="e.g., Saxophone"
-                        className="flex-grow bg-gray-800 text-white p-2 rounded-l-md focus:outline-none focus:ring-2 focus:ring-brand-primary"
-                    />
-                    <button onClick={handleAddInstrument} className="bg-brand-primary text-white font-bold py-2 px-4 rounded-r-md hover:bg-blue-600 transition-colors">
-                        Add
-                    </button>
-                </div>
-            </div> */}
-
-            <div className="bg-brand-surface rounded-lg shadow-lg">
-                <ul className="divide-y divide-gray-700">
-                    {mixers.map(mixer => (
-                        <li key={mixer.id} className="p-4 flex justify-between items-center">
-                            <div>
-                                <p className="font-semibold text-lg">{mixer.name}</p>
-                            </div>
-                            {/* <button onClick={() => setEditingInstrument(inst)} className="text-sm bg-gray-600 hover:bg-gray-500 text-white font-bold py-1 px-3 rounded">
-                                Edit
-                            </button> */}
-                        </li>
-                    ))}
-                </ul>
-            </div>
-            {/* {renderEditForm()} */}
+      <div>
+        <h2 className="text-2xl font-bold mb-4">Mesa de sonido</h2>
+        <div className="bg-brand-surface p-6 rounded-lg">
+          <p className="mb-4 text-brand-text-secondary">
+            Todavía no hay ninguna mesa configurada.
+          </p>
+          <button
+            onClick={() => addMixer().catch((e) => setMessage(String(e)))}
+            className="bg-brand-primary text-white font-bold py-2 px-4 rounded"
+          >
+            Añadir mesa
+          </button>
+          {message && <p className="mt-3 text-brand-danger">{message}</p>}
         </div>
+      </div>
     );
+  }
+
+  const field = 'w-full bg-gray-800 text-white p-2 rounded border border-gray-600';
+
+  return (
+    <div>
+      <h2 className="text-2xl font-bold mb-4">Mesa de sonido</h2>
+
+      <div className="flex flex-wrap gap-2 mb-4">
+        {mixers.map((mixer) => (
+          <button
+            key={mixer.id}
+            onClick={() => {
+              setEditing({ ...mixer });
+              setTestResult(null);
+              setState(null);
+            }}
+            className={`px-3 py-2 rounded ${
+              editing.id === mixer.id
+                ? 'bg-brand-primary text-white'
+                : 'bg-brand-surface text-brand-text-secondary'
+            }`}
+          >
+            {mixer.name}
+          </button>
+        ))}
+        <button
+          onClick={() => addMixer().catch((e) => setMessage(String(e)))}
+          className="px-3 py-2 rounded bg-gray-700 text-white"
+        >
+          + Añadir mesa
+        </button>
+      </div>
+
+      <div className="grid md:grid-cols-2 gap-6">
+        <div className="bg-brand-surface p-5 rounded-lg">
+          <h3 className="text-lg font-bold mb-4">Configuración</h3>
+          <div className="space-y-3">
+            <label className="block text-sm">
+              Nombre
+              <input
+                className={field}
+                value={editing.name}
+                onChange={(e) => change('name', e.target.value)}
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-sm">
+                IP de la mesa
+                <input
+                  className={field}
+                  value={editing.ip_address}
+                  onChange={(e) => change('ip_address', e.target.value)}
+                  placeholder="192.168.1.10"
+                />
+              </label>
+              <label className="block text-sm">
+                Puerto OSC
+                <input
+                  type="number"
+                  className={field}
+                  value={editing.port}
+                  onChange={(e) => change('port', Number(e.target.value))}
+                />
+              </label>
+            </div>
+            <label className="block text-sm">
+              Modelo
+              <select
+                className={field}
+                value={editing.model}
+                onChange={(e) => change('model', e.target.value)}
+              >
+                {MIXER_MODELS.map((model) => (
+                  <option key={model} value={model}>
+                    {model}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-sm">
+                Paso por intento (dB)
+                <input
+                  type="number"
+                  step="0.1"
+                  className={field}
+                  value={editing.step_db}
+                  onChange={(e) => change('step_db', Number(e.target.value))}
+                />
+              </label>
+              <label className="block text-sm">
+                Intentos máximos
+                <input
+                  type="number"
+                  min="1"
+                  max="10"
+                  className={field}
+                  value={editing.max_attempts}
+                  onChange={(e) => change('max_attempts', Number(e.target.value))}
+                />
+              </label>
+            </div>
+            <label className="flex items-center space-x-2 text-sm">
+              <input
+                type="checkbox"
+                checked={editing.auto_mode}
+                onChange={(e) => change('auto_mode', e.target.checked)}
+                className="h-4 w-4"
+              />
+              <span>Ajuste automático activado</span>
+            </label>
+            <p className="text-xs text-brand-text-secondary">
+              La X32/M32 usa el puerto UDP 10023. El backend debe estar en la misma red que la mesa.
+            </p>
+            <div className="flex gap-2">
+              <button
+                onClick={handleSave}
+                disabled={busy}
+                className="bg-brand-primary text-white font-bold py-2 px-4 rounded disabled:opacity-50"
+              >
+                Guardar
+              </button>
+              <button
+                onClick={handleTest}
+                disabled={busy}
+                className="bg-gray-600 text-white font-bold py-2 px-4 rounded disabled:opacity-50"
+              >
+                Probar conexión
+              </button>
+            </div>
+            {testResult && (
+              <p className={`text-sm ${testResult.ok ? 'text-green-400' : 'text-brand-danger'}`}>
+                {testResult.ok
+                  ? `Conexión OK (${testResult.latency_ms} ms)`
+                  : `Sin conexión: ${testResult.error}`}
+              </p>
+            )}
+            {message && <p className="text-sm text-brand-accent">{message}</p>}
+          </div>
+        </div>
+
+        <div className="bg-brand-surface p-5 rounded-lg">
+          <h3 className="text-lg font-bold mb-4">Monitorizar y ajustar</h3>
+          <p className="text-sm text-brand-text-secondary mb-4">
+            Consulta un envío canal → bus y haz ajustes manuales. También quedan registrados.
+          </p>
+          <div className="grid grid-cols-2 gap-3 mb-4">
+            <label className="block text-sm">
+              Canal
+              <input
+                type="number"
+                min="1"
+                max="32"
+                className={field}
+                value={channel}
+                onChange={(e) => setChannel(Number(e.target.value))}
+              />
+            </label>
+            <label className="block text-sm">
+              Bus
+              <input
+                type="number"
+                min="1"
+                max="16"
+                className={field}
+                value={bus}
+                onChange={(e) => setBus(Number(e.target.value))}
+              />
+            </label>
+          </div>
+          <button
+            onClick={handleRead}
+            disabled={busy}
+            className="w-full bg-gray-700 text-white font-bold py-2 rounded mb-4 disabled:opacity-50"
+          >
+            Leer estado
+          </button>
+
+          {state && (
+            <div className="mb-4 p-3 rounded bg-gray-900/60">
+              <p className="text-lg font-bold text-brand-accent">
+                {state.db.toFixed(1)} dB
+              </p>
+              <p className="text-sm text-brand-text-secondary">
+                envío {state.send_on ? 'activo' : 'MUTEADO'} · nivel {state.level.toFixed(3)}
+              </p>
+            </div>
+          )}
+
+          <div className="grid grid-cols-4 gap-2">
+            {[-1, -0.5, 0.5, 1].map((delta) => (
+              <button
+                key={delta}
+                onClick={() => handleNudge(delta)}
+                disabled={busy}
+                className="bg-brand-secondary text-white font-bold py-2 rounded disabled:opacity-50"
+              >
+                {delta > 0 ? '+' : ''}
+                {delta.toFixed(1)}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 };
 
 export default MixerManager;

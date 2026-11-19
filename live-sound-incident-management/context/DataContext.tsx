@@ -1,13 +1,50 @@
 import React, { createContext, useState, ReactNode, useEffect } from 'react';
-import { Ticket, Instrument, TicketStatus, User, UserRole, Mixer } from '../types';
+import {
+  Ticket,
+  TicketStatus,
+  Instrument,
+  User,
+  UserRole,
+  Mixer,
+  MixerAction,
+  MixerState,
+  ConnectionTest,
+} from '../types';
 
-const BASE_URL = 'http://127.0.0.1:8000';
-const API_URLS = {
-  instruments: `${BASE_URL}/instruments/`,
-  tickets: `${BASE_URL}/tickets/`,
-  users: `${BASE_URL}/users/`,
-  mixers: `${BASE_URL}/mixers/`,
-};
+// En la iglesia los músicos entran desde móviles: usamos el host desde el
+// que se sirve la web. VITE_API_URL permite apuntar a otro servidor.
+const BASE_URL =
+  import.meta.env.VITE_API_URL || `http://${window.location.hostname}:8000`;
+
+interface ApiResponse<T> {
+  data: T;
+  count: number;
+}
+
+async function apiFetch<T>(
+  path: string,
+  options?: RequestInit
+): Promise<ApiResponse<T>> {
+  const response = await fetch(`${BASE_URL}${path}`, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options?.headers || {}),
+    },
+  });
+
+  if (!response.ok) {
+    let detail = `Error HTTP ${response.status}`;
+    try {
+      const body = await response.json();
+      if (body?.detail) detail = String(body.detail);
+    } catch {
+      // La respuesta no era JSON; conservamos el error HTTP.
+    }
+    throw new Error(detail);
+  }
+  return response.json();
+}
 
 interface DataContextType {
   tickets: Ticket[];
@@ -15,15 +52,42 @@ interface DataContextType {
   users: User[];
   mixers: Mixer[];
   isLoading: boolean;
-  createTicket: (performer: User, problem: string, instrument?: Instrument) => void;
-  updateTicketStatus: (ticketId: string, status: TicketStatus) => void;
-  addInstrument: (name: string) => void;
-  updateInstrument: (id: string, name: string, isActive: boolean) => void;
-  updateTicketAssignedTo: (ticketId: string, assignedTo: string) => void;
-  addUser: (name: string) => void;
-  updateUser: (id: string, name: string, isActive: boolean, role: UserRole, instrumentId: string, instrumentName: string) => void;
+  apiError: string | null;
+
+  createTicket: (performer: User, problem: string, instrument?: Instrument) => Promise<Ticket>;
+  updateTicketStatus: (ticketId: string, status: TicketStatus) => Promise<void>;
+  updateTicketAssignedTo: (ticketId: string, assignedTo: string) => Promise<void>;
+  confirmTicket: (ticketId: string, improved: boolean) => Promise<Ticket>;
+  takeoverTicket: (ticketId: string) => Promise<Ticket>;
+  undoTicket: (ticketId: string) => Promise<{ ticket: Ticket; actions: MixerAction[] }>;
+  getTicketActions: (ticketId: string) => Promise<MixerAction[]>;
+
+  addInstrument: (name: string) => Promise<void>;
+  updateInstrument: (id: string, name: string, isActive: boolean, channel?: number | null) => Promise<void>;
+  addUser: (name: string) => Promise<void>;
+  updateUser: (
+    id: string,
+    name: string,
+    isActive: boolean,
+    role: UserRole,
+    instrumentId?: string | null,
+    auxBus?: number | null
+  ) => Promise<void>;
+
+  addMixer: () => Promise<void>;
+  updateMixer: (id: string, changes: Partial<Mixer>) => Promise<void>;
+  testMixer: (id: string) => Promise<ConnectionTest>;
+  getMixerState: (id: string, channel: number, bus: number) => Promise<MixerState>;
+  nudgeMixer: (
+    id: string,
+    channel: number,
+    bus: number,
+    db: number,
+    ticketId?: string
+  ) => Promise<MixerState>;
 }
 
+const noop = async () => {};
 
 const defaultContextValue: DataContextType = {
   tickets: [],
@@ -31,328 +95,303 @@ const defaultContextValue: DataContextType = {
   users: [],
   mixers: [],
   isLoading: true,
-  createTicket: () => { },
-  updateTicketStatus: () => { },
-  updateTicketAssignedTo: () => { },
-  addUser: () => { },
-  updateUser: () => { },
-  addInstrument: () => { },
-  updateInstrument: () => { },
+  apiError: null,
+  createTicket: async () => ({} as Ticket),
+  updateTicketStatus: noop,
+  updateTicketAssignedTo: noop,
+  confirmTicket: async () => ({} as Ticket),
+  takeoverTicket: async () => ({} as Ticket),
+  undoTicket: async () => ({ ticket: {} as Ticket, actions: [] }),
+  getTicketActions: async () => [],
+  addInstrument: noop,
+  updateInstrument: noop,
+  addUser: noop,
+  updateUser: noop,
+  addMixer: noop,
+  updateMixer: noop,
+  testMixer: async () => ({ ok: false }),
+  getMixerState: async () => ({ channel: 1, bus: 1, level: 0, db: 0, send_on: false }),
+  nudgeMixer: async () => ({ channel: 1, bus: 1, level: 0, db: 0, send_on: false }),
 };
 
 export const DataContext = createContext<DataContextType>(defaultContextValue);
 
-interface DataProviderProps {
-  children: ReactNode;
-}
-
-export const DataProvider: React.FC<DataProviderProps> = ({ children }) => {
+export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [instruments, setInstruments] = useState<Instrument[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [mixers, setMixers] = useState<Mixer[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isLoading, setIsLoading] = useState(true);
+  const [apiError, setApiError] = useState<string | null>(null);
+
+  const fetchAll = async () => {
+    try {
+      const [inst, tick, usr, mix] = await Promise.all([
+        apiFetch<Instrument[]>('/instruments/'),
+        apiFetch<Ticket[]>('/tickets/'),
+        apiFetch<User[]>('/users/'),
+        apiFetch<Mixer[]>('/mixers/'),
+      ]);
+      setInstruments(inst.data);
+      setTickets(tick.data);
+      setUsers(usr.data);
+      setMixers(mix.data);
+      setApiError(null);
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : 'Error de conexión con la API');
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   useEffect(() => {
-
-    fetchInstruments();
-    fetchTickets();
-    fetchUsers();
-    fetchMixers()
-
-    const interval = setInterval(() => {
-      fetchInstruments();
-      fetchTickets();
-      fetchUsers();
-      fetchMixers();
-    }, 5000);
-
-    // 3. IMPORTANTE: Limpiar el intervalo cuando el componente se desmonte
+    fetchAll();
+    const interval = setInterval(fetchAll, 5000);
     return () => clearInterval(interval);
   }, []);
 
-
-  const fetchInstruments = async () => {
-    try {
-      const instResponse = await fetch(API_URLS.instruments);
-
-      if (!instResponse.ok) {
-        throw new Error(`Error HTTP: ${instResponse.status}`);
-      }
-
-      const result = await instResponse.json();
-
-      const instrumentsFromApi: Instrument[] = Array.isArray(result.data) ? result.data : [];
-
-      setInstruments(instrumentsFromApi);
-
-    } catch (error) {
-      console.error("Error al cargar instrumentos desde la API:", error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const fetchTickets = async () => {
-    try {
-      const ticketResponse = await fetch(API_URLS.tickets);
-
-      if (!ticketResponse.ok) {
-        throw new Error(`Error HTTP: ${ticketResponse.status}`);
-      }
-
-      const result = await ticketResponse.json();
-
-      const ticketsFromApi: Ticket[] = Array.isArray(result.data) ? result.data : [];
-
-      setTickets(ticketsFromApi);
-
-    } catch (error) {
-      console.error("Error al cargar tickets desde la API:", error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const fetchUsers = async () => {
-    try {
-      const userResponse = await fetch(API_URLS.users);
-
-      if (!userResponse.ok) {
-        throw new Error(`Error HTTP: ${userResponse.status}`);
-      }
-
-      const result = await userResponse.json();
-
-      const usersFromApi: User[] = Array.isArray(result.data) ? result.data : [];
-
-      setUsers(usersFromApi);
-
-    } catch (error) {
-      console.error("Error al cargar usuarios desde la API:", error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const fetchMixers = async () => {
-    try {
-      const mixerResponse = await fetch(API_URLS.mixers);
-
-      if (!mixerResponse.ok) {
-        throw new Error(`Error HTTP: ${mixerResponse.status}`);
-      }
-
-      const result = await mixerResponse.json();
-
-      const mixersFromApi: Mixer[] = Array.isArray(result.data) ? result.data : [];
-
-      setMixers(mixersFromApi);
-
-    } catch (error) {
-      console.error("Error al cargar mixers desde la API:", error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const createTicket = async (performer: User, problem: string, instrument?: Instrument) => {
+  // ------------------------------------------------------------------
+  // Tickets
+  // ------------------------------------------------------------------
+  const createTicket = async (
+    performer: User,
+    problem: string,
+    instrument?: Instrument
+  ): Promise<Ticket> => {
     const newTicket: Ticket = {
       id: `ticket-${Date.now()}`,
       performerId: performer.id,
       performerName: performer.name,
-      problem: problem,
-      instrumentId: instrument?.id,
-      instrumentName: instrument?.name,
+      problem,
+      instrumentId: instrument?.id ?? null,
+      instrumentName: instrument?.name ?? null,
       status: TicketStatus.ABIERTO,
       createdAt: Date.now(),
       updatedAt: Date.now(),
-      assignedTo: ""
+      assignedTo: '',
+      auto_state: 'none',
+      attempts: 0,
+      step_db: 0.5,
+      max_attempts: 3,
     };
 
-    const response = await fetch(API_URLS.tickets, {
+    const result = await apiFetch<Ticket>('/tickets/', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
       body: JSON.stringify(newTicket),
     });
-    if (!response.ok) {
-      throw new Error('Error al crear el issue: ' + response.status);
-    } else {
-      console.log('Ticket creado en la API con éxito');
-    }
-
-    setTickets(prevTickets => [newTicket, ...prevTickets]);
+    setTickets((prev) => [result.data, ...prev]);
+    return result.data;
   };
 
+  const patchTicket = async (ticketId: string, changes: Partial<Ticket>) => {
+    const ticket = tickets.find((t) => t.id === ticketId);
+    if (!ticket) throw new Error('No se encontró el ticket');
+    const updated = { ...ticket, ...changes, updatedAt: Date.now() };
+    const result = await apiFetch<Ticket>(`/tickets/${ticketId}`, {
+      method: 'PUT',
+      body: JSON.stringify(updated),
+    });
+    setTickets((prev) => prev.map((t) => (t.id === ticketId ? result.data : t)));
+  };
+
+  const updateTicketStatus = (ticketId: string, status: TicketStatus) =>
+    patchTicket(ticketId, { status });
+
+  const updateTicketAssignedTo = (ticketId: string, assignedTo: string) =>
+    patchTicket(ticketId, { assignedTo });
+
+  const confirmTicket = async (ticketId: string, improved: boolean) => {
+    const result = await apiFetch<Ticket>(`/tickets/${ticketId}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ improved }),
+    });
+    setTickets((prev) => prev.map((t) => (t.id === ticketId ? result.data : t)));
+    return result.data;
+  };
+
+  const takeoverTicket = async (ticketId: string) => {
+    const result = await apiFetch<Ticket>(`/tickets/${ticketId}/takeover`, {
+      method: 'POST',
+    });
+    setTickets((prev) => prev.map((t) => (t.id === ticketId ? result.data : t)));
+    return result.data;
+  };
+
+  const undoTicket = async (ticketId: string) => {
+    const response = await fetch(`${BASE_URL}/tickets/${ticketId}/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body?.detail || 'No se pudieron deshacer los ajustes');
+    }
+    const result = await response.json();
+    const ticket = result.data as Ticket;
+    setTickets((prev) => prev.map((t) => (t.id === ticketId ? ticket : t)));
+    return { ticket, actions: result.actions as MixerAction[] };
+  };
+
+  const getTicketActions = async (ticketId: string) => {
+    const result = await apiFetch<MixerAction[]>(`/tickets/${ticketId}/actions`);
+    return result.data;
+  };
+
+  // ------------------------------------------------------------------
+  // Instrumentos y usuarios
+  // ------------------------------------------------------------------
   const addInstrument = async (name: string) => {
-    const newInstrument: Instrument = {
+    const instrument: Instrument = {
       id: `inst-${Date.now()}`,
       name,
       isActive: true,
-      updatedAt: Date.now()
+      channel: null,
     };
-
-    const response = await fetch(`${API_URLS.instruments}`, {
+    const result = await apiFetch<Instrument>('/instruments/', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(newInstrument),
+      body: JSON.stringify(instrument),
     });
-    if (!response.ok) {
-      throw new Error('Error al crear el instrumento: ' + response.status);
-    } else {
-      console.log('Instrumento creado en la API con éxito');
-    }
+    setInstruments((prev) => [...prev, result.data]);
+  };
 
-    setInstruments(prev => [...prev, newInstrument]);
+  const updateInstrument = async (
+    id: string,
+    name: string,
+    isActive: boolean,
+    channel?: number | null
+  ) => {
+    const instrument = instruments.find((i) => i.id === id);
+    if (!instrument) throw new Error('Instrumento no encontrado');
+    const updated = { ...instrument, name, isActive, channel: channel ?? null };
+    const result = await apiFetch<Instrument>(`/instruments/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(updated),
+    });
+    setInstruments((prev) => prev.map((i) => (i.id === id ? result.data : i)));
   };
 
   const addUser = async (name: string) => {
-    const newUser: User = {
+    const user: User = {
       id: `user-${Date.now()}`,
       name,
       isActive: true,
       role: UserRole.INTERPRETE,
     };
-
-    const response = await fetch(`${API_URLS.users}`, {
+    const result = await apiFetch<User>('/users/', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(newUser),
+      body: JSON.stringify(user),
     });
-    if (!response.ok) {
-      throw new Error('Error al crear el usuario: ' + response.status);
-    } else {
-      console.log('Usuario creado en la API con éxito');
-    }
-
-    setUsers(prev => [...prev, newUser]);
+    setUsers((prev) => [...prev, result.data]);
   };
 
-  const updateTicketStatus = async (ticketId: string, status: TicketStatus) => {
-
-    const ticketToUpdate = tickets.find(t => t.id === ticketId);
-    if (ticketToUpdate != undefined) {
-      ticketToUpdate.status = status;
-      ticketToUpdate.updatedAt = Date.now();
-    } else {
-      throw new Error('No se encontro el ticket')
-    }
-
-    const response = await fetch(`${API_URLS.tickets}${ticketId}`, {
+  const updateUser = async (
+    id: string,
+    name: string,
+    isActive: boolean,
+    role: UserRole,
+    instrumentId?: string | null,
+    auxBus?: number | null
+  ) => {
+    const user = users.find((u) => u.id === id);
+    if (!user) throw new Error('Usuario no encontrado');
+    const updated: User = { ...user, name, isActive, role, instrumentId, aux_bus: auxBus };
+    const result = await apiFetch<User>(`/users/${id}`, {
       method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(ticketToUpdate),
+      body: JSON.stringify(updated),
     });
-    if (!response.ok) {
-      throw new Error('Error al actualizar el estado del ticket: ' + response.status);
-    } else {
-      console.log('Estado del ticket actualizado en la API con éxito');
-    }
-
-    setTickets(prevTickets =>
-      prevTickets.map(ticket =>
-        ticket.id === ticketId ? ticketToUpdate : ticket
-      )
-    );
+    setUsers((prev) => prev.map((u) => (u.id === id ? result.data : u)));
   };
 
-  const updateTicketAssignedTo = async (ticketId: string, assignedTo: string) => {
-
-    const ticketToUpdate = tickets.find(t => t.id === ticketId);
-    if (ticketToUpdate != undefined) {
-      ticketToUpdate.assignedTo = assignedTo;
-      ticketToUpdate.updatedAt = Date.now();
-    } else {
-      throw new Error('Ticket no encontrado')
-    }
-
-    const response = await fetch(`${API_URLS.tickets}${ticketId}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(ticketToUpdate),
+  // ------------------------------------------------------------------
+  // Mesa
+  // ------------------------------------------------------------------
+  const addMixer = async () => {
+    const mixer: Mixer = {
+      id: `mixer-${Date.now()}`,
+      name: 'Nueva mesa',
+      ip_address: '192.168.1.10',
+      port: 10023,
+      auto_mode: false,
+      bus_available: 16,
+      model: 'X32',
+      step_db: 0.5,
+      max_attempts: 3,
+      min_db: -50,
+      max_db: 10,
+    };
+    const result = await apiFetch<Mixer>('/mixers/', {
+      method: 'POST',
+      body: JSON.stringify(mixer),
     });
-    if (!response.ok) {
-      throw new Error('Error al actualizar el estado del ticket: ' + response.status);
-    } else {
-      console.log('Estado del ticket actualizado en la API con éxito');
-    }
-
-    setTickets(prevTickets =>
-      prevTickets.map(ticket =>
-        ticket.id === ticketId ? ticketToUpdate : ticket
-      )
-    );
+    setMixers((prev) => [...prev, result.data]);
   };
 
-  const updateInstrument = async (id: string, name: string, isActive: boolean) => {
-
-    const instrumentToUpdate = instruments.find(i => i.id === id);
-    if (instrumentToUpdate != undefined) {
-      instrumentToUpdate.name = name;
-      instrumentToUpdate.isActive = isActive;
-      instrumentToUpdate.updatedAt = Date.now();
-    }
-
-    const response = await fetch(`${API_URLS.instruments}${id}`, {
+  const updateMixer = async (id: string, changes: Partial<Mixer>) => {
+    const mixer = mixers.find((m) => m.id === id);
+    if (!mixer) throw new Error('Mesa no encontrada');
+    const result = await apiFetch<Mixer>(`/mixers/${id}`, {
       method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(instrumentToUpdate),
+      body: JSON.stringify({ ...mixer, ...changes }),
     });
-    if (!response.ok) {
-      throw new Error('Error al actualizar el instrumento: ' + response.status);
-    } else {
-      console.log('Instrumento actualizado en la API con éxito');
-    }
-
-    setInstruments(prev =>
-      prev.map(inst => (inst.id === id ? { ...inst, name, isActive } : inst))
-    );
+    setMixers((prev) => prev.map((m) => (m.id === id ? result.data : m)));
   };
 
-  const updateUser = async (id: string, name: string, isActive: boolean, role: UserRole, instrumentId: string, instrumentName: string) => {
-
-    const userToUpdate = users.find(i => i.id === id);
-    if (userToUpdate != undefined) {
-      userToUpdate.name = name;
-      userToUpdate.isActive = isActive;
-      userToUpdate.role = role;
-      userToUpdate.instrumentId = instrumentId;
-      userToUpdate.instrumentName = instrumentName;
-    } else {
-      throw new Error('Usuario no existe')
-    }
-    const response = await fetch(`${API_URLS.users}${id}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(userToUpdate),
-    });
-    if (!response.ok) {
-      throw new Error('Error al actualizar el usuario: ' + response.status);
-    } else {
-      console.log('Usuario actualizado en la API con éxito');
-    }
-
-    setUsers(prev =>
-      prev.map(user => (user.id === id ? { ...user, name, isActive } : user))
+  const testMixer = (id: string) =>
+    apiFetch<ConnectionTest>(`/mixers/${id}/test`, { method: 'POST' }).then(
+      (r) => r.data
     );
+
+  const getMixerState = (id: string, channel: number, bus: number) =>
+    apiFetch<MixerState>(`/mixers/${id}/state?channel=${channel}&bus=${bus}`).then(
+      (r) => r.data
+    );
+
+  const nudgeMixer = async (
+    id: string,
+    channel: number,
+    bus: number,
+    db: number,
+    ticketId?: string
+  ) => {
+    const result = await apiFetch<MixerState>(`/mixers/${id}/nudge`, {
+      method: 'POST',
+      body: JSON.stringify({
+        channel,
+        bus,
+        db,
+        ticket_id: ticketId || null,
+      }),
+    });
+    return result.data;
   };
 
   return (
-    <DataContext.Provider value={{ users, tickets, instruments, mixers, isLoading, createTicket, updateTicketStatus, updateTicketAssignedTo, addInstrument, updateInstrument, addUser, updateUser }}>
+    <DataContext.Provider
+      value={{
+        tickets,
+        instruments,
+        users,
+        mixers,
+        isLoading,
+        apiError,
+        createTicket,
+        updateTicketStatus,
+        updateTicketAssignedTo,
+        confirmTicket,
+        takeoverTicket,
+        undoTicket,
+        getTicketActions,
+        addInstrument,
+        updateInstrument,
+        addUser,
+        updateUser,
+        addMixer,
+        updateMixer,
+        testMixer,
+        getMixerState,
+        nudgeMixer,
+      }}
+    >
       {children}
     </DataContext.Provider>
   );

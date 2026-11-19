@@ -11,3 +11,8 @@ export const PREDEFINED_PROBLEMS: PredefinedProblem[] = [
     { label: 'Acople (feedback)', type: 'generic' },
     { label: 'Sonido cortado', type: 'generic' },
 ];
+
+/** Problemas que el backend puede ajustar automáticamente. */
+export const AUTO_PROBLEMS = ['Subir volumen', 'Bajar volumen', 'No me oigo'];
+
+export const MIXER_MODELS = ['X32', 'M32'];

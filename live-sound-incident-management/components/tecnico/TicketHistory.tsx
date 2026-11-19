@@ -24,6 +24,10 @@ const TicketHistory: React.FC = () => {
         return 'bg-blue-500/20 text-blue-400 border-blue-500';
       case TicketStatus.CERRADO:
         return 'bg-green-500/20 text-green-400 border-green-500';
+      case TicketStatus.AJUSTANDO:
+        return 'bg-blue-500/20 text-blue-400 border-blue-500';
+      case TicketStatus.ESCALADO:
+        return 'bg-red-500/20 text-red-400 border-red-500';
       default:
         return 'bg-gray-500/20 text-gray-400 border-gray-500';
     }
@@ -47,6 +51,8 @@ const TicketHistory: React.FC = () => {
         <FilterButton value={TicketStatus.ABIERTO} label="Open" />
         <FilterButton value={TicketStatus.RESUELTO} label="Resolved" />
         <FilterButton value={TicketStatus.CERRADO} label="Closed" />
+        <FilterButton value={TicketStatus.AJUSTANDO} label="Ajustando" />
+        <FilterButton value={TicketStatus.ESCALADO} label="Escalado" />
       </div>
 
       <div className="bg-brand-surface rounded-lg shadow-lg overflow-hidden">
