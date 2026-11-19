@@ -126,7 +126,7 @@ const TicketInbox: React.FC = () => {
   const {
     tickets,
     updateTicketStatus,
-    updateTicketAssignedTo,
+    assignTicket,
     undoTicket,
   } = useDataContext();
   const { currentUser } = useAuth();
@@ -149,10 +149,8 @@ const TicketInbox: React.FC = () => {
   const handleResolve = (ticketId: string) =>
     updateTicketStatus(ticketId, TicketStatus.RESUELTO);
 
-  const handleAssignToMe = async (ticketId: string) => {
-    await updateTicketAssignedTo(ticketId, currentUser?.name || 'Técnico');
-    await updateTicketStatus(ticketId, TicketStatus.ASIGNADO);
-  };
+  const handleAssignToMe = (ticketId: string) =>
+    assignTicket(ticketId, currentUser?.name || 'Técnico');
 
   return (
     <div className="space-y-8">

@@ -1,4 +1,4 @@
-import React, { createContext, useState, ReactNode, useEffect } from 'react';
+import React, { createContext, useState, ReactNode, useEffect, useRef } from 'react';
 import {
   Ticket,
   TicketStatus,
@@ -56,7 +56,7 @@ interface DataContextType {
 
   createTicket: (performer: User, problem: string, instrument?: Instrument) => Promise<Ticket>;
   updateTicketStatus: (ticketId: string, status: TicketStatus) => Promise<void>;
-  updateTicketAssignedTo: (ticketId: string, assignedTo: string) => Promise<void>;
+  assignTicket: (ticketId: string, assignedTo: string) => Promise<void>;
   confirmTicket: (ticketId: string, improved: boolean) => Promise<Ticket>;
   takeoverTicket: (ticketId: string) => Promise<Ticket>;
   undoTicket: (ticketId: string) => Promise<{ ticket: Ticket; actions: MixerAction[] }>;
@@ -98,7 +98,7 @@ const defaultContextValue: DataContextType = {
   apiError: null,
   createTicket: async () => ({} as Ticket),
   updateTicketStatus: noop,
-  updateTicketAssignedTo: noop,
+  assignTicket: noop,
   confirmTicket: async () => ({} as Ticket),
   takeoverTicket: async () => ({} as Ticket),
   undoTicket: async () => ({ ticket: {} as Ticket, actions: [] }),
@@ -118,6 +118,9 @@ export const DataContext = createContext<DataContextType>(defaultContextValue);
 
 export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [tickets, setTickets] = useState<Ticket[]>([]);
+  // Referencia con el último estado conocido: evita que dos acciones
+  // consecutivas se pisen al enviar cada una el ticket completo en un PUT.
+  const ticketsRef = useRef<Ticket[]>([]);
   const [instruments, setInstruments] = useState<Instrument[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [mixers, setMixers] = useState<Mixer[]>([]);
@@ -133,6 +136,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         apiFetch<Mixer[]>('/mixers/'),
       ]);
       setInstruments(inst.data);
+      ticketsRef.current = tick.data;
       setTickets(tick.data);
       setUsers(usr.data);
       setMixers(mix.data);
@@ -179,33 +183,47 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       method: 'POST',
       body: JSON.stringify(newTicket),
     });
-    setTickets((prev) => [result.data, ...prev]);
+    ticketsRef.current = [result.data, ...ticketsRef.current];
+    setTickets(ticketsRef.current);
     return result.data;
   };
 
   const patchTicket = async (ticketId: string, changes: Partial<Ticket>) => {
-    const ticket = tickets.find((t) => t.id === ticketId);
+    const ticket = ticketsRef.current.find((t) => t.id === ticketId);
     if (!ticket) throw new Error('No se encontró el ticket');
     const updated = { ...ticket, ...changes, updatedAt: Date.now() };
     const result = await apiFetch<Ticket>(`/tickets/${ticketId}`, {
       method: 'PUT',
       body: JSON.stringify(updated),
     });
-    setTickets((prev) => prev.map((t) => (t.id === ticketId ? result.data : t)));
+    const next = ticketsRef.current.map((t) =>
+      t.id === ticketId ? result.data : t
+    );
+    ticketsRef.current = next;
+    setTickets(next);
   };
 
   const updateTicketStatus = (ticketId: string, status: TicketStatus) =>
     patchTicket(ticketId, { status });
 
-  const updateTicketAssignedTo = (ticketId: string, assignedTo: string) =>
-    patchTicket(ticketId, { assignedTo });
+  // Asignar técnico y cambiar a "Asignado" en una sola petición: dos PUT
+  // seguidos se pisaban entre sí y dejaban el ticket sin assignedTo.
+  const assignTicket = async (ticketId: string, assignedTo: string) => {
+    await patchTicket(ticketId, {
+      assignedTo,
+      status: TicketStatus.ASIGNADO,
+    });
+  };
 
   const confirmTicket = async (ticketId: string, improved: boolean) => {
     const result = await apiFetch<Ticket>(`/tickets/${ticketId}/confirm`, {
       method: 'POST',
       body: JSON.stringify({ improved }),
     });
-    setTickets((prev) => prev.map((t) => (t.id === ticketId ? result.data : t)));
+    ticketsRef.current = ticketsRef.current.map((t) =>
+      t.id === ticketId ? result.data : t
+    );
+    setTickets(ticketsRef.current);
     return result.data;
   };
 
@@ -213,7 +231,10 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const result = await apiFetch<Ticket>(`/tickets/${ticketId}/takeover`, {
       method: 'POST',
     });
-    setTickets((prev) => prev.map((t) => (t.id === ticketId ? result.data : t)));
+    ticketsRef.current = ticketsRef.current.map((t) =>
+      t.id === ticketId ? result.data : t
+    );
+    setTickets(ticketsRef.current);
     return result.data;
   };
 
@@ -228,7 +249,10 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
     const result = await response.json();
     const ticket = result.data as Ticket;
-    setTickets((prev) => prev.map((t) => (t.id === ticketId ? ticket : t)));
+    ticketsRef.current = ticketsRef.current.map((t) =>
+      t.id === ticketId ? ticket : t
+    );
+    setTickets(ticketsRef.current);
     return { ticket, actions: result.actions as MixerAction[] };
   };
 
@@ -376,7 +400,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         apiError,
         createTicket,
         updateTicketStatus,
-        updateTicketAssignedTo,
+        assignTicket,
         confirmTicket,
         takeoverTicket,
         undoTicket,
