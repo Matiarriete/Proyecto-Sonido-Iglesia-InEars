@@ -4,9 +4,17 @@ import { ConnectionTest, Mixer, MixerState } from '../../types';
 import { MIXER_MODELS } from '../../constants';
 
 const MixerManager: React.FC = () => {
-  const { mixers, addMixer, updateMixer, testMixer, getMixerState, nudgeMixer } =
-    useDataContext();
+  const {
+    mixers,
+    addMixer,
+    updateMixer,
+    deleteMixer,
+    testMixer,
+    getMixerState,
+    nudgeMixer,
+  } = useDataContext();
   const [editing, setEditing] = useState<Mixer | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
   const [testResult, setTestResult] = useState<ConnectionTest | null>(null);
   const [state, setState] = useState<MixerState | null>(null);
   const [channel, setChannel] = useState(1);
@@ -15,8 +23,16 @@ const MixerManager: React.FC = () => {
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!editing && mixers.length > 0) {
+    if (mixers.length === 0) {
+      setEditing(null);
+      setIsEditing(false);
+      setTestResult(null);
+      setState(null);
+      return;
+    }
+    if (!editing || !mixers.some((m) => m.id === editing.id)) {
       setEditing({ ...mixers[0] });
+      setIsEditing(false);
       setTestResult(null);
       setState(null);
     }
@@ -32,9 +48,51 @@ const MixerManager: React.FC = () => {
     setBusy(true);
     try {
       await updateMixer(editing.id, editing);
+      setIsEditing(false);
       setMessage('Configuración guardada.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Error al guardar');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleEdit = () => {
+    if (isEditing) {
+      handleSave();
+    } else {
+      setMessage(null);
+      setIsEditing(true);
+    }
+  };
+
+  const handleAdd = async () => {
+    try {
+      const created = await addMixer();
+      setEditing({ ...created });
+      setIsEditing(true);
+      setTestResult(null);
+      setState(null);
+      setMessage(null);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Error al añadir la mesa');
+    }
+  };
+
+  const handleDeleteCurrent = async () => {
+    if (!editing) return;
+    const name = mixers.find((m) => m.id === editing.id)?.name ?? editing.name;
+    if (!window.confirm(`¿Eliminar la mesa "${name}"?`)) return;
+    setBusy(true);
+    try {
+      await deleteMixer(editing.id);
+      setEditing(null);
+      setIsEditing(false);
+      setTestResult(null);
+      setState(null);
+      setMessage(`Mesa "${name}" eliminada.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Error al eliminar la mesa');
     } finally {
       setBusy(false);
     }
@@ -86,7 +144,7 @@ const MixerManager: React.FC = () => {
             Todavía no hay ninguna mesa configurada.
           </p>
           <button
-            onClick={() => addMixer().catch((e) => setMessage(String(e)))}
+            onClick={handleAdd}
             className="bg-brand-primary text-white font-bold py-2 px-4 rounded"
           >
             Añadir mesa
@@ -97,7 +155,8 @@ const MixerManager: React.FC = () => {
     );
   }
 
-  const field = 'w-full bg-gray-800 text-white p-2 rounded border border-gray-600';
+  const field =
+    'w-full bg-gray-800 text-white p-2 rounded border border-gray-600 disabled:opacity-60 disabled:cursor-not-allowed';
 
   return (
     <div>
@@ -109,6 +168,7 @@ const MixerManager: React.FC = () => {
             key={mixer.id}
             onClick={() => {
               setEditing({ ...mixer });
+              setIsEditing(false);
               setTestResult(null);
               setState(null);
             }}
@@ -122,7 +182,7 @@ const MixerManager: React.FC = () => {
           </button>
         ))}
         <button
-          onClick={() => addMixer().catch((e) => setMessage(String(e)))}
+          onClick={handleAdd}
           className="px-3 py-2 rounded bg-gray-700 text-white"
         >
           + Añadir mesa
@@ -138,6 +198,7 @@ const MixerManager: React.FC = () => {
               <input
                 className={field}
                 value={editing.name}
+                disabled={!isEditing}
                 onChange={(e) => change('name', e.target.value)}
               />
             </label>
@@ -147,6 +208,7 @@ const MixerManager: React.FC = () => {
                 <input
                   className={field}
                   value={editing.ip_address}
+                  disabled={!isEditing}
                   onChange={(e) => change('ip_address', e.target.value)}
                   placeholder="192.168.1.10"
                 />
@@ -157,6 +219,7 @@ const MixerManager: React.FC = () => {
                   type="number"
                   className={field}
                   value={editing.port}
+                  disabled={!isEditing}
                   onChange={(e) => change('port', Number(e.target.value))}
                 />
               </label>
@@ -166,6 +229,7 @@ const MixerManager: React.FC = () => {
               <select
                 className={field}
                 value={editing.model}
+                disabled={!isEditing}
                 onChange={(e) => change('model', e.target.value)}
               >
                 {MIXER_MODELS.map((model) => (
@@ -183,6 +247,7 @@ const MixerManager: React.FC = () => {
                   step="0.1"
                   className={field}
                   value={editing.step_db}
+                  disabled={!isEditing}
                   onChange={(e) => change('step_db', Number(e.target.value))}
                 />
               </label>
@@ -194,6 +259,7 @@ const MixerManager: React.FC = () => {
                   max="10"
                   className={field}
                   value={editing.max_attempts}
+                  disabled={!isEditing}
                   onChange={(e) => change('max_attempts', Number(e.target.value))}
                 />
               </label>
@@ -202,8 +268,9 @@ const MixerManager: React.FC = () => {
               <input
                 type="checkbox"
                 checked={editing.auto_mode}
+                disabled={!isEditing}
                 onChange={(e) => change('auto_mode', e.target.checked)}
-                className="h-4 w-4"
+                className="h-4 w-4 disabled:opacity-60 disabled:cursor-not-allowed"
               />
               <span>Ajuste automático activado</span>
             </label>
@@ -212,11 +279,15 @@ const MixerManager: React.FC = () => {
             </p>
             <div className="flex gap-2">
               <button
-                onClick={handleSave}
+                onClick={handleToggleEdit}
                 disabled={busy}
-                className="bg-brand-primary text-white font-bold py-2 px-4 rounded disabled:opacity-50"
+                className={`font-bold py-2 px-4 rounded disabled:opacity-50 ${
+                  isEditing
+                    ? 'bg-brand-primary text-white'
+                    : 'bg-brand-accent text-gray-900'
+                }`}
               >
-                Guardar
+                {isEditing ? 'Guardar' : 'Editar'}
               </button>
               <button
                 onClick={handleTest}
@@ -299,6 +370,19 @@ const MixerManager: React.FC = () => {
             ))}
           </div>
         </div>
+      </div>
+
+      <div className="mt-6 border-t border-gray-700 pt-4">
+        <button
+          onClick={handleDeleteCurrent}
+          disabled={busy || !editing}
+          className="bg-brand-danger text-white font-bold py-2 px-4 rounded hover:bg-red-500 disabled:opacity-50"
+        >
+          Eliminar mesa seleccionada
+        </button>
+        <p className="mt-2 text-xs text-brand-text-secondary">
+          Se borrará únicamente la mesa seleccionada; las demás quedarán intactas.
+        </p>
       </div>
     </div>
   );

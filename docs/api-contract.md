@@ -53,6 +53,9 @@ sobrevive a un reinicio del backend.
 
 ## Mesa
 
+- `DELETE /mixers/{id}` elimina solo esa mesa y cierra su driver OSC; las
+  demás mesas quedan intactas. Es la acción del botón «Eliminar mesa
+  seleccionada».
 - `POST /mixers/{id}/test` comprueba la conexión OSC y devuelve latencia.
 - `GET /mixers/{id}/state?channel=1&bus=1` lee nivel, dB y estado del envío.
 - `POST /mixers/{id}/nudge {"channel":1,"bus":1,"db":0.5}` aplica un ajuste

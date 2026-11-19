@@ -74,8 +74,9 @@ interface DataContextType {
     auxBus?: number | null
   ) => Promise<void>;
 
-  addMixer: () => Promise<void>;
+  addMixer: () => Promise<Mixer>;
   updateMixer: (id: string, changes: Partial<Mixer>) => Promise<void>;
+  deleteMixer: (id: string) => Promise<void>;
   testMixer: (id: string) => Promise<ConnectionTest>;
   getMixerState: (id: string, channel: number, bus: number) => Promise<MixerState>;
   nudgeMixer: (
@@ -107,8 +108,9 @@ const defaultContextValue: DataContextType = {
   updateInstrument: noop,
   addUser: noop,
   updateUser: noop,
-  addMixer: noop,
+  addMixer: async () => ({} as Mixer),
   updateMixer: noop,
+  deleteMixer: noop,
   testMixer: async () => ({ ok: false }),
   getMixerState: async () => ({ channel: 1, bus: 1, level: 0, db: 0, send_on: false }),
   nudgeMixer: async () => ({ channel: 1, bus: 1, level: 0, db: 0, send_on: false }),
@@ -348,6 +350,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       body: JSON.stringify(mixer),
     });
     setMixers((prev) => [...prev, result.data]);
+    return result.data;
   };
 
   const updateMixer = async (id: string, changes: Partial<Mixer>) => {
@@ -358,6 +361,11 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       body: JSON.stringify({ ...mixer, ...changes }),
     });
     setMixers((prev) => prev.map((m) => (m.id === id ? result.data : m)));
+  };
+
+  const deleteMixer = async (id: string) => {
+    await apiFetch<Mixer>(`/mixers/${id}`, { method: 'DELETE' });
+    setMixers((prev) => prev.filter((m) => m.id !== id));
   };
 
   const testMixer = (id: string) =>
@@ -411,6 +419,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         updateUser,
         addMixer,
         updateMixer,
+        deleteMixer,
         testMixer,
         getMixerState,
         nudgeMixer,

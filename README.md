@@ -143,6 +143,7 @@ npx tsc --noEmit && npm run build
 - `GET/POST/PUT /instruments`, `/tickets`, `/users`, `/mixers`
 - `POST /tickets/{id}/confirm` · `/takeover` · `/undo`
 - `GET /tickets/{id}/actions`
+- `DELETE /mixers/{id}` elimina solo la mesa indicada.
 - `POST /mixers/{id}/test` · `/nudge`
 - `GET /mixers/{id}/state?channel=&bus=`
 - `GET /health`

@@ -74,6 +74,18 @@ async def update_mixer(
     return Responses.set_response_unique(Mixer.model_validate(item))
 
 
+@router.delete("/{mixer_id}")
+async def delete_mixer(mixer_id: str, db: Session = Depends(get_db)):
+    """Elimina una mesa concreta y cierra su driver OSC."""
+    item = _get_or_404(mixer_id, db)
+    deleted = Mixer.model_validate(item)
+    address, port = item.ip_address, item.port
+    db.delete(item)
+    db.commit()
+    invalidate(address, port)
+    return Responses.set_response_unique(deleted)
+
+
 @router.post("/{mixer_id}/test")
 async def test_mixer(mixer_id: str, db: Session = Depends(get_db)):
     """Comprueba que la mesa responde por OSC."""
