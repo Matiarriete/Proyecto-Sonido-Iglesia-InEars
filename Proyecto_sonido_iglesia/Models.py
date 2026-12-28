@@ -28,8 +28,8 @@ class MixerBase(BaseModel):
     model: str = "X32"  # X32 | M32 (ambos comparten protocolo OSC)
     step_db: float = 0.5
     max_attempts: int = 3
-    min_db: float = -50.0
-    max_db: float = 10.0
+    min_db: float = -60.0
+    max_db: float = 0.0
 
 
 class TicketBase(BaseModel):
@@ -64,6 +64,7 @@ class UserBase(BaseModel):
     instrumentId: Optional[str] = None
     role: str
     aux_bus: Optional[int] = None  # bus de monitores / in-ear del músico
+    pin: Optional[str] = None  # PIN de acceso para rol técnico
 
 
 class MixerActionBase(BaseModel):
@@ -81,6 +82,8 @@ class MixerActionBase(BaseModel):
     reverted_at: Optional[int] = None
     error: Optional[str] = None
     actor: str = "auto"  # auto | tecnico
+    actor_id: Optional[str] = None
+    meta_data: Optional[dict] = None
 
 
 class ConfirmRequest(BaseModel):
@@ -165,6 +168,7 @@ class DBUser(Base):
     instrumentId = Column(String, nullable=True)
     role = Column(String)
     aux_bus = Column(Integer, nullable=True)
+    pin = Column(String, nullable=True)
 
 
 class DBMixer(Base):
@@ -198,3 +202,5 @@ class DBMixerAction(Base):
     reverted_at = Column(Integer, nullable=True)
     error = Column(String, nullable=True)
     actor = Column(String, nullable=True)
+    actor_id = Column(String, nullable=True)
+    meta_data = Column(String, nullable=True)  # JSON as string for SQLite simplicity

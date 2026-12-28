@@ -32,7 +32,7 @@ class Base(DeclarativeBase):
 
 _EXTRA_COLUMNS: Dict[str, Dict[str, str]] = {
     "instruments": {"channel": "INTEGER"},
-    "users": {"aux_bus": "INTEGER"},
+    "users": {"aux_bus": "INTEGER", "pin": "VARCHAR"},
     "tickets": {
         "auto_state": "VARCHAR DEFAULT 'none'",
         "attempts": "INTEGER DEFAULT 0",
@@ -52,6 +52,10 @@ _EXTRA_COLUMNS: Dict[str, Dict[str, str]] = {
         "min_db": "FLOAT DEFAULT -50.0",
         "max_db": "FLOAT DEFAULT 10.0",
     },
+    "mixer_actions": {
+        "actor_id": "VARCHAR",
+        "meta_data": "TEXT",
+    },
 }
 
 
@@ -61,6 +65,7 @@ def ensure_schema(target_engine=None) -> None:
     # Importar aquí garantiza que todas las tablas estén registradas en
     # Base.metadata aunque se llame desde un script que solo importe db.
     import Models  # noqa: F401
+    from scripts.init_admin import init_admin
 
     Base.metadata.create_all(bind=target)
     inspector = inspect(target)
@@ -75,6 +80,7 @@ def ensure_schema(target_engine=None) -> None:
                     connection.execute(
                         text(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
                     )
+    init_admin()
 
 
 def get_db():
