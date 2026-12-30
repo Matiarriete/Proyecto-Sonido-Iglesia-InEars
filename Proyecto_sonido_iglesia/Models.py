@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import json
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import Boolean, Column, Float, Integer, String
 
 from db import Base
@@ -25,7 +26,7 @@ class MixerBase(BaseModel):
     port: int
     auto_mode: bool
     bus_available: int
-    model: str = "X32"  # X32 | M32 (ambos comparten protocolo OSC)
+    model: str = "X32"  # X32 | M32 | XR18 | MR18
     step_db: float = 0.5
     max_attempts: int = 3
     min_db: float = -60.0
@@ -57,14 +58,22 @@ class TicketBase(BaseModel):
     mixer_id: Optional[str] = None
 
 
-class UserBase(BaseModel):
+class UserFields(BaseModel):
     id: str
     name: str
     isActive: bool
     instrumentId: Optional[str] = None
     role: str
     aux_bus: Optional[int] = None  # bus de monitores / in-ear del músico
-    pin: Optional[str] = None  # PIN de acceso para rol técnico
+
+
+class UserBase(UserFields):
+    pin: Optional[str] = None  # PIN de acceso para rol técnico (solo entrada)
+
+
+class LoginRequest(BaseModel):
+    user_id: str
+    pin: Optional[str] = None
 
 
 class MixerActionBase(BaseModel):
@@ -84,6 +93,22 @@ class MixerActionBase(BaseModel):
     actor: str = "auto"  # auto | tecnico
     actor_id: Optional[str] = None
     meta_data: Optional[dict] = None
+
+    @field_validator("meta_data", mode="before")
+    @classmethod
+    def _parse_meta_data(cls, value):
+        if value is None or isinstance(value, dict):
+            return value
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return None
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                return None
+            return parsed if isinstance(parsed, dict) else {"value": parsed}
+        return None
 
 
 class ConfirmRequest(BaseModel):
@@ -113,7 +138,10 @@ class Ticket(TicketBase):
     model_config = ConfigDict(from_attributes=True)
 
 
-class User(UserBase):
+class User(UserFields):
+    """Modelo de salida de usuario: nunca expone el campo `pin`."""
+
+    has_pin: bool = False
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -169,6 +197,10 @@ class DBUser(Base):
     role = Column(String)
     aux_bus = Column(Integer, nullable=True)
     pin = Column(String, nullable=True)
+
+    @property
+    def has_pin(self) -> bool:
+        return bool(self.pin)
 
 
 class DBMixer(Base):

@@ -1,11 +1,12 @@
-"""Simulador UDP/OSC de una X32 para desarrollo y tests.
+"""Simuladores UDP/OSC de consolas X32/M32 y XR18/MR18 para desarrollo y tests.
 
-Mantiene el estado de los faders y envíos en memoria, responde a las
-consultas (mensajes terminados en `?` o sin argumentos) y acepta escrituras.
-Permite desarrollar y probar el lazo de ajuste sin tener la consola en red.
+Mantienen el estado de los faders y envíos en memoria, responden a las
+consultas y aceptan escrituras. Permiten desarrollar y probar el lazo de ajuste
+sin tener la consola en red.
 
 Uso rápido:
-    python -m mixer.simulator --port 10023
+    python -m mixer.simulator --model X32 --port 10023
+    python -m mixer.simulator --model XR18 --port 10024
 """
 
 from __future__ import annotations
@@ -20,12 +21,14 @@ from .fader import db_to_fader
 from .osc import OscMessage, decode_packet, encode_message
 
 _CHANNEL_FADER = re.compile(r"^/ch/(\d+)/mix/fader$")
+_CHANNEL_ON = re.compile(r"^/ch/(\d+)/mix/on$")
 _BUS_FADER = re.compile(r"^/bus/(\d+)/mix/fader$")
+_BUS_ON = re.compile(r"^/bus/(\d+)/mix/on$")
 _SEND = re.compile(r"^/ch/(\d+)/mix/(\d+)/(level|on)$")
 
 
 class X32Simulator:
-    """Consola falsa con el subconjunto OSC que usa este proyecto."""
+    """Consola falsa X32/M32 con el subconjunto OSC que usa este proyecto."""
 
     def __init__(self, host: str = "127.0.0.1", port: int = 0) -> None:
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -141,14 +144,163 @@ class X32Simulator:
             return encode_message(address, self._levels.get(key, 0.75))
 
 
+class XAirSimulator:
+    """Consola falsa XR18/MR18 con el subconjunto OSC de la familia X-Air."""
+
+    MAX_CHANNELS = 16
+    MAX_BUSES = 6
+
+    def __init__(
+        self, host: str = "127.0.0.1", port: int = 0, model: str = "XR18"
+    ) -> None:
+        self.model = model.upper()
+        self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._socket.bind((host, port))
+        self._socket.settimeout(0.1)
+        self.host, self.port = self._socket.getsockname()[:2]
+
+        self._levels: dict[tuple[str, int, int], float | int] = {}
+        self._lock = threading.Lock()
+        self._closed = False
+
+        for channel in range(1, self.MAX_CHANNELS + 1):
+            self._levels[("channel", channel, 0)] = 0.75
+            self._levels[("channel_on", channel, 0)] = 1
+            for bus in range(1, self.MAX_BUSES + 1):
+                self._levels[("send", channel, bus)] = 0.75
+        for bus in range(1, self.MAX_BUSES + 1):
+            self._levels[("bus", bus, 0)] = 0.75
+            self._levels[("bus_on", bus, 0)] = 1
+
+        self._thread = threading.Thread(
+            target=self._serve, name="xair-simulator", daemon=True
+        )
+        self._thread.start()
+
+    # ------------------------------------------------------------------
+    # Helpers para tests / demo
+    # ------------------------------------------------------------------
+    def set_send_db(self, channel: int, bus: int, db: float) -> None:
+        with self._lock:
+            self._levels[("send", channel, bus)] = db_to_fader(db)
+
+    def set_send_level(self, channel: int, bus: int, level: float) -> None:
+        with self._lock:
+            self._levels[("send", channel, bus)] = float(level)
+
+    def set_channel_on(self, channel: int, enabled: bool) -> None:
+        with self._lock:
+            self._levels[("channel_on", channel, 0)] = int(bool(enabled))
+
+    def set_bus_on(self, bus: int, enabled: bool) -> None:
+        with self._lock:
+            self._levels[("bus_on", bus, 0)] = int(bool(enabled))
+
+    def get_send_level(self, channel: int, bus: int) -> float:
+        with self._lock:
+            return float(self._levels[("send", channel, bus)])
+
+    def close(self) -> None:
+        self._closed = True
+        try:
+            self._socket.close()
+        except OSError:
+            pass
+
+    # ------------------------------------------------------------------
+    # Servidor
+    # ------------------------------------------------------------------
+    def _serve(self) -> None:
+        while not self._closed:
+            try:
+                data, sender = self._socket.recvfrom(65535)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+
+            try:
+                messages = decode_packet(data)
+            except Exception:
+                continue
+
+            for message in messages:
+                try:
+                    reply = self._handle(message)
+                except Exception:
+                    continue
+                if reply is not None:
+                    self._socket.sendto(reply, sender)
+
+    def _handle(self, message: OscMessage) -> bytes | None:
+        # X-Air consulta sin '?', pero no fallamos si llega sin argumentos.
+        address = message.address
+        args = message.args
+
+        if address == "/xinfo":
+            return encode_message("/xinfo", self.model, "1.0", "sim")
+
+        key: tuple[str, int, int] | None = None
+        match = _CHANNEL_FADER.match(address)
+        if match:
+            ch = int(match.group(1))
+            if 1 <= ch <= self.MAX_CHANNELS:
+                key = ("channel", ch, 0)
+        elif (match := _CHANNEL_ON.match(address)):
+            ch = int(match.group(1))
+            if 1 <= ch <= self.MAX_CHANNELS:
+                key = ("channel_on", ch, 0)
+        elif (match := _BUS_FADER.match(address)):
+            bus = int(match.group(1))
+            if 1 <= bus <= self.MAX_BUSES:
+                key = ("bus", bus, 0)
+        elif (match := _BUS_ON.match(address)):
+            bus = int(match.group(1))
+            if 1 <= bus <= self.MAX_BUSES:
+                key = ("bus_on", bus, 0)
+        elif (match := _SEND.match(address)) and match.group(3) == "level":
+            ch, bus = int(match.group(1)), int(match.group(2))
+            if 1 <= ch <= self.MAX_CHANNELS and 1 <= bus <= self.MAX_BUSES:
+                key = ("send", ch, bus)
+
+        if key is None:
+            return None
+
+        with self._lock:
+            if args:
+                value = args[0]
+                if isinstance(value, (int, float)):
+                    if key[0] in ("channel_on", "bus_on"):
+                        self._levels[key] = int(bool(value))
+                    else:
+                        self._levels[key] = max(0.0, min(1.0, float(value)))
+                return None
+
+            default = 1 if key[0] in ("channel_on", "bus_on") else 0.75
+            return encode_message(address, self._levels.get(key, default))
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Simulador X32 por UDP/OSC")
+    parser = argparse.ArgumentParser(description="Simulador OSC X32/M32/XR18/MR18")
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=10023)
+    parser.add_argument(
+        "--model",
+        default="X32",
+        choices=["X32", "M32", "XR18", "MR18"],
+        help="Modelo de consola a simular",
+    )
+    parser.add_argument("--port", type=int, default=None)
     args = parser.parse_args()
 
-    simulator = X32Simulator(args.host, args.port)
-    print(f"Simulador X32 escuchando en {simulator.host}:{simulator.port}")
+    model = args.model.upper()
+    if model in ("XR18", "MR18"):
+        port = args.port if args.port is not None else 10024
+        simulator = XAirSimulator(args.host, port, model=model)
+    else:
+        port = args.port if args.port is not None else 10023
+        simulator = X32Simulator(args.host, port)
+
+    print(f"Simulador {model} escuchando en {simulator.host}:{simulator.port}")
     try:
         while True:
             time.sleep(1)

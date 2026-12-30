@@ -55,6 +55,7 @@ export interface User {
   instrumentName?: string | null;
   role: UserRole;
   aux_bus?: number | null;
+  has_pin?: boolean;
 }
 
 export interface Mixer {
@@ -86,6 +87,8 @@ export interface MixerAction {
   reverted_at?: number | null;
   error?: string | null;
   actor: string;
+  actor_id?: string | null;
+  meta_data?: Record<string, unknown> | null;
 }
 
 export interface PredefinedProblem {
@@ -106,5 +109,6 @@ export interface ConnectionTest {
   latency_ms?: number | null;
   ip?: string;
   port?: number;
+  model?: string;
   error?: string;
 }

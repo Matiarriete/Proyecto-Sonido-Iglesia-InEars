@@ -1,4 +1,12 @@
-import React, { createContext, useState, ReactNode, useEffect, useRef } from 'react';
+import React, {
+  createContext,
+  useState,
+  ReactNode,
+  useEffect,
+  useRef,
+  useCallback,
+  useContext,
+} from 'react';
 import {
   Ticket,
   TicketStatus,
@@ -10,25 +18,34 @@ import {
   MixerState,
   ConnectionTest,
 } from '../types';
+import { API_BASE_URL, AuthContext } from './AuthContext';
 
-// En la iglesia los músicos entran desde móviles: usamos el host desde el
-// que se sirve la web. VITE_API_URL permite apuntar a otro servidor.
-const BASE_URL =
-  import.meta.env.VITE_API_URL || `http://${window.location.hostname}:8000`;
+export interface TicketAlert {
+  id: string;
+  ticket: Ticket;
+  kind: 'escalated' | 'new';
+}
 
 interface ApiResponse<T> {
   data: T;
   count: number;
 }
 
+function getAuthHeaders(tokenOverride?: string | null): Record<string, string> {
+  const token = tokenOverride ?? localStorage.getItem('authToken');
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 async function apiFetch<T>(
   path: string,
-  options?: RequestInit
+  options?: RequestInit,
+  token?: string | null
 ): Promise<ApiResponse<T>> {
-  const response = await fetch(`${BASE_URL}${path}`, {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
+      ...getAuthHeaders(token),
       ...(options?.headers || {}),
     },
   });
@@ -46,6 +63,14 @@ async function apiFetch<T>(
   return response.json();
 }
 
+function upsertById<T extends { id: string }>(items: T[], item: T, prepend = false): T[] {
+  const idx = items.findIndex((existing) => existing.id === item.id);
+  if (idx === -1) {
+    return prepend ? [item, ...items] : [...items, item];
+  }
+  return items.map((existing) => (existing.id === item.id ? item : existing));
+}
+
 interface DataContextType {
   tickets: Ticket[];
   instruments: Instrument[];
@@ -53,6 +78,9 @@ interface DataContextType {
   mixers: Mixer[];
   isLoading: boolean;
   apiError: string | null;
+  wsConnected: boolean;
+  lastAlert: TicketAlert | null;
+  dismissAlert: () => void;
 
   createTicket: (performer: User, problem: string, instrument?: Instrument) => Promise<Ticket>;
   updateTicketStatus: (ticketId: string, status: TicketStatus) => Promise<void>;
@@ -71,7 +99,8 @@ interface DataContextType {
     isActive: boolean,
     role: UserRole,
     instrumentId?: string | null,
-    auxBus?: number | null
+    auxBus?: number | null,
+    pin?: string
   ) => Promise<void>;
 
   addMixer: () => Promise<Mixer>;
@@ -97,6 +126,9 @@ const defaultContextValue: DataContextType = {
   mixers: [],
   isLoading: true,
   apiError: null,
+  wsConnected: false,
+  lastAlert: null,
+  dismissAlert: () => {},
   createTicket: async () => ({} as Ticket),
   updateTicketStatus: noop,
   assignTicket: noop,
@@ -119,23 +151,28 @@ const defaultContextValue: DataContextType = {
 export const DataContext = createContext<DataContextType>(defaultContextValue);
 
 export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const auth = useContext(AuthContext);
+  const authToken = auth?.authToken ?? null;
+
   const [tickets, setTickets] = useState<Ticket[]>([]);
-  // Referencia con el último estado conocido: evita que dos acciones
-  // consecutivas se pisen al enviar cada una el ticket completo en un PUT.
   const ticketsRef = useRef<Ticket[]>([]);
   const [instruments, setInstruments] = useState<Instrument[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [mixers, setMixers] = useState<Mixer[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
+  const [wsConnected, setWsConnected] = useState(false);
+  const [lastAlert, setLastAlert] = useState<TicketAlert | null>(null);
 
-  const fetchAll = async () => {
+  const dismissAlert = useCallback(() => setLastAlert(null), []);
+
+  const fetchAll = useCallback(async () => {
     try {
       const [inst, tick, usr, mix] = await Promise.all([
-        apiFetch<Instrument[]>('/instruments/'),
-        apiFetch<Ticket[]>('/tickets/'),
-        apiFetch<User[]>('/users/'),
-        apiFetch<Mixer[]>('/mixers/'),
+        apiFetch<Instrument[]>('/instruments/', undefined, authToken),
+        apiFetch<Ticket[]>('/tickets/', undefined, authToken),
+        apiFetch<User[]>('/users/', undefined, authToken),
+        apiFetch<Mixer[]>('/mixers/', undefined, authToken),
       ]);
       setInstruments(inst.data);
       ticketsRef.current = tick.data;
@@ -148,12 +185,158 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [authToken]);
 
+  // Carga inicial y polling de respaldo (30 s si WS activo, 5 s si no).
   useEffect(() => {
     fetchAll();
-    const interval = setInterval(fetchAll, 5000);
+    const delay = wsConnected ? 30000 : 5000;
+    const interval = setInterval(fetchAll, delay);
     return () => clearInterval(interval);
+  }, [fetchAll, wsConnected]);
+
+  // Conexión WebSocket en tiempo real con reconexión exponencial y ping.
+  useEffect(() => {
+    let cancelled = false;
+    let socket: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let pingTimer: ReturnType<typeof setInterval> | null = null;
+    let backoffMs = 1000;
+
+    const wsUrl = `${API_BASE_URL.replace(/^http/i, 'ws')}/ws`;
+
+    const clearPing = () => {
+      if (pingTimer) {
+        clearInterval(pingTimer);
+        pingTimer = null;
+      }
+    };
+
+    const connect = () => {
+      if (cancelled) return;
+      try {
+        socket = new WebSocket(wsUrl);
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+
+      socket.onopen = () => {
+        if (cancelled) return;
+        backoffMs = 1000;
+        setWsConnected(true);
+        setApiError(null);
+        clearPing();
+        pingTimer = setInterval(() => {
+          if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.send('ping');
+          }
+        }, 25000);
+      };
+
+      socket.onmessage = (event) => {
+        try {
+          const message = JSON.parse(event.data) as {
+            type?: string;
+            data?: unknown;
+          };
+          if (!message?.type || message.type === 'pong' || message.type === 'connected') {
+            return;
+          }
+
+          if (message.type === 'ticket.created' && message.data) {
+            const incoming = message.data as Ticket;
+            const next = upsertById(ticketsRef.current, incoming, true);
+            ticketsRef.current = next;
+            setTickets(next);
+            if (incoming.status === TicketStatus.ESCALADO) {
+              setLastAlert({
+                id: `${incoming.id}-${Date.now()}`,
+                ticket: incoming,
+                kind: 'escalated',
+              });
+            } else if (incoming.status === TicketStatus.ABIERTO) {
+              setLastAlert({
+                id: `${incoming.id}-${Date.now()}`,
+                ticket: incoming,
+                kind: 'new',
+              });
+            }
+          } else if (message.type === 'ticket.updated' && message.data) {
+            const incoming = message.data as Ticket;
+            const previous = ticketsRef.current.find((t) => t.id === incoming.id);
+            const next = upsertById(ticketsRef.current, incoming, true);
+            ticketsRef.current = next;
+            setTickets(next);
+            if (
+              incoming.status === TicketStatus.ESCALADO &&
+              previous?.status !== TicketStatus.ESCALADO
+            ) {
+              setLastAlert({
+                id: `${incoming.id}-${Date.now()}`,
+                ticket: incoming,
+                kind: 'escalated',
+              });
+            }
+          } else if (message.type === 'instrument.updated' && message.data) {
+            const inst = message.data as Instrument;
+            setInstruments((prev) => upsertById(prev, inst));
+          } else if (message.type === 'user.updated' && message.data) {
+            const usr = message.data as User;
+            setUsers((prev) => upsertById(prev, usr, true));
+          } else if (message.type === 'mixer.updated' && message.data) {
+            const mx = message.data as Mixer;
+            setMixers((prev) => upsertById(prev, mx));
+          } else if (message.type === 'mixer.deleted' && message.data) {
+            const deletedId = (message.data as { id?: string }).id;
+            if (deletedId) {
+              setMixers((prev) => prev.filter((m) => m.id !== deletedId));
+            }
+          }
+        } catch {
+          // Ignorar mensajes malformados.
+        }
+      };
+
+      socket.onclose = () => {
+        clearPing();
+        setWsConnected(false);
+        if (!cancelled) {
+          scheduleReconnect();
+        }
+      };
+
+      socket.onerror = () => {
+        try {
+          socket?.close();
+        } catch {
+          // Nada adicional.
+        }
+      };
+    };
+
+    const scheduleReconnect = () => {
+      if (cancelled || reconnectTimer) return;
+      const wait = backoffMs;
+      backoffMs = Math.min(backoffMs * 2, 10000);
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        connect();
+      }, wait);
+    };
+
+    connect();
+
+    return () => {
+      cancelled = true;
+      clearPing();
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      try {
+        socket?.close();
+      } catch {
+        // Nada adicional.
+      }
+    };
   }, []);
 
   // ------------------------------------------------------------------
@@ -181,12 +364,17 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       max_attempts: 3,
     };
 
-    const result = await apiFetch<Ticket>('/tickets/', {
-      method: 'POST',
-      body: JSON.stringify(newTicket),
-    });
-    ticketsRef.current = [result.data, ...ticketsRef.current];
-    setTickets(ticketsRef.current);
+    const result = await apiFetch<Ticket>(
+      '/tickets/',
+      {
+        method: 'POST',
+        body: JSON.stringify(newTicket),
+      },
+      authToken
+    );
+    const next = upsertById(ticketsRef.current, result.data, true);
+    ticketsRef.current = next;
+    setTickets(next);
     return result.data;
   };
 
@@ -194,13 +382,15 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const ticket = ticketsRef.current.find((t) => t.id === ticketId);
     if (!ticket) throw new Error('No se encontró el ticket');
     const updated = { ...ticket, ...changes, updatedAt: Date.now() };
-    const result = await apiFetch<Ticket>(`/tickets/${ticketId}`, {
-      method: 'PUT',
-      body: JSON.stringify(updated),
-    });
-    const next = ticketsRef.current.map((t) =>
-      t.id === ticketId ? result.data : t
+    const result = await apiFetch<Ticket>(
+      `/tickets/${ticketId}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(updated),
+      },
+      authToken
     );
+    const next = upsertById(ticketsRef.current, result.data, true);
     ticketsRef.current = next;
     setTickets(next);
   };
@@ -208,8 +398,6 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const updateTicketStatus = (ticketId: string, status: TicketStatus) =>
     patchTicket(ticketId, { status });
 
-  // Asignar técnico y cambiar a "Asignado" en una sola petición: dos PUT
-  // seguidos se pisaban entre sí y dejaban el ticket sin assignedTo.
   const assignTicket = async (ticketId: string, assignedTo: string) => {
     await patchTicket(ticketId, {
       assignedTo,
@@ -218,32 +406,39 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const confirmTicket = async (ticketId: string, improved: boolean) => {
-    const result = await apiFetch<Ticket>(`/tickets/${ticketId}/confirm`, {
-      method: 'POST',
-      body: JSON.stringify({ improved }),
-    });
-    ticketsRef.current = ticketsRef.current.map((t) =>
-      t.id === ticketId ? result.data : t
+    const result = await apiFetch<Ticket>(
+      `/tickets/${ticketId}/confirm`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ improved }),
+      },
+      authToken
     );
-    setTickets(ticketsRef.current);
+    const next = upsertById(ticketsRef.current, result.data, true);
+    ticketsRef.current = next;
+    setTickets(next);
     return result.data;
   };
 
   const takeoverTicket = async (ticketId: string) => {
-    const result = await apiFetch<Ticket>(`/tickets/${ticketId}/takeover`, {
-      method: 'POST',
-    });
-    ticketsRef.current = ticketsRef.current.map((t) =>
-      t.id === ticketId ? result.data : t
+    const result = await apiFetch<Ticket>(
+      `/tickets/${ticketId}/takeover`,
+      { method: 'POST' },
+      authToken
     );
-    setTickets(ticketsRef.current);
+    const next = upsertById(ticketsRef.current, result.data, true);
+    ticketsRef.current = next;
+    setTickets(next);
     return result.data;
   };
 
   const undoTicket = async (ticketId: string) => {
-    const response = await fetch(`${BASE_URL}/tickets/${ticketId}/undo`, {
+    const response = await fetch(`${API_BASE_URL}/tickets/${ticketId}/undo`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(authToken),
+      },
     });
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
@@ -251,15 +446,18 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
     const result = await response.json();
     const ticket = result.data as Ticket;
-    ticketsRef.current = ticketsRef.current.map((t) =>
-      t.id === ticketId ? ticket : t
-    );
-    setTickets(ticketsRef.current);
+    const next = upsertById(ticketsRef.current, ticket, true);
+    ticketsRef.current = next;
+    setTickets(next);
     return { ticket, actions: result.actions as MixerAction[] };
   };
 
   const getTicketActions = async (ticketId: string) => {
-    const result = await apiFetch<MixerAction[]>(`/tickets/${ticketId}/actions`);
+    const result = await apiFetch<MixerAction[]>(
+      `/tickets/${ticketId}/actions`,
+      undefined,
+      authToken
+    );
     return result.data;
   };
 
@@ -273,11 +471,15 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       isActive: true,
       channel: null,
     };
-    const result = await apiFetch<Instrument>('/instruments/', {
-      method: 'POST',
-      body: JSON.stringify(instrument),
-    });
-    setInstruments((prev) => [...prev, result.data]);
+    const result = await apiFetch<Instrument>(
+      '/instruments/',
+      {
+        method: 'POST',
+        body: JSON.stringify(instrument),
+      },
+      authToken
+    );
+    setInstruments((prev) => upsertById(prev, result.data));
   };
 
   const updateInstrument = async (
@@ -289,11 +491,15 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const instrument = instruments.find((i) => i.id === id);
     if (!instrument) throw new Error('Instrumento no encontrado');
     const updated = { ...instrument, name, isActive, channel: channel ?? null };
-    const result = await apiFetch<Instrument>(`/instruments/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(updated),
-    });
-    setInstruments((prev) => prev.map((i) => (i.id === id ? result.data : i)));
+    const result = await apiFetch<Instrument>(
+      `/instruments/${id}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(updated),
+      },
+      authToken
+    );
+    setInstruments((prev) => upsertById(prev, result.data));
   };
 
   const addUser = async (name: string) => {
@@ -303,11 +509,15 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       isActive: true,
       role: UserRole.INTERPRETE,
     };
-    const result = await apiFetch<User>('/users/', {
-      method: 'POST',
-      body: JSON.stringify(user),
-    });
-    setUsers((prev) => [...prev, result.data]);
+    const result = await apiFetch<User>(
+      '/users/',
+      {
+        method: 'POST',
+        body: JSON.stringify(user),
+      },
+      authToken
+    );
+    setUsers((prev) => upsertById(prev, result.data, true));
   };
 
   const updateUser = async (
@@ -316,16 +526,31 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     isActive: boolean,
     role: UserRole,
     instrumentId?: string | null,
-    auxBus?: number | null
+    auxBus?: number | null,
+    pin?: string
   ) => {
     const user = users.find((u) => u.id === id);
     if (!user) throw new Error('Usuario no encontrado');
-    const updated: User = { ...user, name, isActive, role, instrumentId, aux_bus: auxBus };
-    const result = await apiFetch<User>(`/users/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(updated),
-    });
-    setUsers((prev) => prev.map((u) => (u.id === id ? result.data : u)));
+    const payload: Record<string, unknown> = {
+      id: user.id,
+      name,
+      isActive,
+      role,
+      instrumentId: instrumentId ?? null,
+      aux_bus: auxBus ?? null,
+    };
+    if (pin !== undefined) {
+      payload.pin = pin;
+    }
+    const result = await apiFetch<User>(
+      `/users/${id}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+      authToken
+    );
+    setUsers((prev) => upsertById(prev, result.data, true));
   };
 
   // ------------------------------------------------------------------
@@ -345,38 +570,50 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       min_db: -50,
       max_db: 10,
     };
-    const result = await apiFetch<Mixer>('/mixers/', {
-      method: 'POST',
-      body: JSON.stringify(mixer),
-    });
-    setMixers((prev) => [...prev, result.data]);
+    const result = await apiFetch<Mixer>(
+      '/mixers/',
+      {
+        method: 'POST',
+        body: JSON.stringify(mixer),
+      },
+      authToken
+    );
+    setMixers((prev) => upsertById(prev, result.data));
     return result.data;
   };
 
   const updateMixer = async (id: string, changes: Partial<Mixer>) => {
     const mixer = mixers.find((m) => m.id === id);
     if (!mixer) throw new Error('Mesa no encontrada');
-    const result = await apiFetch<Mixer>(`/mixers/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ ...mixer, ...changes }),
-    });
-    setMixers((prev) => prev.map((m) => (m.id === id ? result.data : m)));
+    const result = await apiFetch<Mixer>(
+      `/mixers/${id}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ ...mixer, ...changes }),
+      },
+      authToken
+    );
+    setMixers((prev) => upsertById(prev, result.data));
   };
 
   const deleteMixer = async (id: string) => {
-    await apiFetch<Mixer>(`/mixers/${id}`, { method: 'DELETE' });
+    await apiFetch<Mixer>(`/mixers/${id}`, { method: 'DELETE' }, authToken);
     setMixers((prev) => prev.filter((m) => m.id !== id));
   };
 
   const testMixer = (id: string) =>
-    apiFetch<ConnectionTest>(`/mixers/${id}/test`, { method: 'POST' }).then(
-      (r) => r.data
-    );
+    apiFetch<ConnectionTest>(
+      `/mixers/${id}/test`,
+      { method: 'POST' },
+      authToken
+    ).then((r) => r.data);
 
   const getMixerState = (id: string, channel: number, bus: number) =>
-    apiFetch<MixerState>(`/mixers/${id}/state?channel=${channel}&bus=${bus}`).then(
-      (r) => r.data
-    );
+    apiFetch<MixerState>(
+      `/mixers/${id}/state?channel=${channel}&bus=${bus}`,
+      undefined,
+      authToken
+    ).then((r) => r.data);
 
   const nudgeMixer = async (
     id: string,
@@ -385,15 +622,19 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     db: number,
     ticketId?: string
   ) => {
-    const result = await apiFetch<MixerState>(`/mixers/${id}/nudge`, {
-      method: 'POST',
-      body: JSON.stringify({
-        channel,
-        bus,
-        db,
-        ticket_id: ticketId || null,
-      }),
-    });
+    const result = await apiFetch<MixerState>(
+      `/mixers/${id}/nudge`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          channel,
+          bus,
+          db,
+          ticket_id: ticketId || null,
+        }),
+      },
+      authToken
+    );
     return result.data;
   };
 
@@ -406,6 +647,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         mixers,
         isLoading,
         apiError,
+        wsConnected,
+        lastAlert,
+        dismissAlert,
         createTicket,
         updateTicketStatus,
         assignTicket,
