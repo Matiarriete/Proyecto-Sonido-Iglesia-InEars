@@ -115,7 +115,7 @@ async def delete_mixer(
 
 
 @router.post("/{mixer_id}/test")
-async def test_mixer(
+def test_mixer(
     mixer_id: str,
     db: Session = Depends(get_db),
     _tech: DBUser = Depends(require_technician),

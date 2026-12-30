@@ -1,8 +1,11 @@
+import socket
+
 import pytest
 
 from conftest import make_ticket
 from mixer.fader import fader_to_db
-from Models import DBMixer, DBUser
+from mixer.simulator import X32Simulator
+from Models import DBInstrument, DBMixer, DBUser
 
 
 def ticket_data(client, ticket_id="ticket-1"):
@@ -212,3 +215,175 @@ def test_undo_does_not_revert_technician_nudge(client, simulator):
     actions = client.get("/tickets/ticket-1/actions").json()["data"]
     nudge = next(action for action in actions if action["actor"] == "tecnico")
     assert nudge["reverted_at"] is None
+
+
+def test_connection_failure_sets_flag_creates_single_alert_and_replays_auto_tickets(
+    client, test_db
+):
+    # Reserva un puerto UDP libre y ciérralo para simular una mesa inalcanzable.
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    dead_port = sock.getsockname()[1]
+    sock.close()
+
+    session = test_db()
+    mixer = session.get(DBMixer, "mixer-1")
+    mixer.port = dead_port
+    mixer.connection_alert_flag = 0
+    # Canales y buses distintos para verificar cada ajuste individual al reconectar.
+    session.add(
+        DBInstrument(id="inst-2", name="Bajo", isActive=True, channel=2)
+    )
+    session.add(
+        DBInstrument(id="inst-3", name="Teclado", isActive=True, channel=3)
+    )
+    session.add(
+        DBInstrument(id="inst-4", name="Voz", isActive=True, channel=4)
+    )
+    session.add(
+        DBUser(
+            id="user-2",
+            name="Ana",
+            isActive=True,
+            role="INTERPRETE",
+            instrumentId="inst-2",
+            aux_bus=2,
+        )
+    )
+    session.add(
+        DBUser(
+            id="user-3",
+            name="Luis",
+            isActive=True,
+            role="INTERPRETE",
+            instrumentId="inst-3",
+            aux_bus=3,
+        )
+    )
+    session.add(
+        DBUser(
+            id="user-4",
+            name="Sara",
+            isActive=True,
+            role="INTERPRETE",
+            instrumentId="inst-4",
+            aux_bus=4,
+        )
+    )
+    session.commit()
+    session.close()
+
+    # 3 de subir volumen, 1 de bajar volumen y 1 no automático.
+    requests = [
+        make_ticket(
+            id="t-up-1",
+            problem="Subir volumen",
+            performerId="user-juan",
+            performerName="Juan",
+            instrumentId="inst-guitar",
+            instrumentName="Guitarra",
+            createdAt=1001,
+        ),
+        make_ticket(
+            id="t-up-2",
+            problem="Subir volumen",
+            performerId="user-2",
+            performerName="Ana",
+            instrumentId="inst-2",
+            instrumentName="Bajo",
+            createdAt=1002,
+        ),
+        make_ticket(
+            id="t-up-3",
+            problem="Subir volumen",
+            performerId="user-3",
+            performerName="Luis",
+            instrumentId="inst-3",
+            instrumentName="Teclado",
+            createdAt=1003,
+        ),
+        make_ticket(
+            id="t-down-1",
+            problem="Bajar volumen",
+            performerId="user-4",
+            performerName="Sara",
+            instrumentId="inst-4",
+            instrumentName="Voz",
+            createdAt=1004,
+        ),
+        make_ticket(
+            id="t-fb",
+            problem="Acople (feedback)",
+            createdAt=1005,
+        ),
+    ]
+    for payload in requests:
+        res = client.post("/tickets/", json=payload)
+        assert res.status_code == 200, res.text
+
+    # La flag sube a 1 y solo existe UN ticket de fallo de conexión.
+    mixer_state = client.get("/mixers/mixer-1").json()["data"]
+    assert mixer_state["connection_alert_flag"] == 1
+
+    all_tickets = client.get("/tickets/").json()["data"]
+    conn_tickets = [
+        t for t in all_tickets if t["performerId"] == "system-mixer-connection"
+    ]
+    assert len(conn_tickets) == 1
+    conn_ticket = conn_tickets[0]
+    assert conn_ticket["status"] == "Escalado"
+    assert conn_ticket["mixer_id"] == "mixer-1"
+
+    for tid in ("t-up-1", "t-up-2", "t-up-3", "t-down-1"):
+        t = ticket_data(client, tid)
+        assert t["status"] == "Escalado"
+        assert t["auto_state"] == "waiting_connection"
+    assert ticket_data(client, "t-fb")["status"] == "Abierto"
+
+    # Si la mesa sigue caída, no se puede cerrar la alerta de conexión.
+    still_down = client.put(
+        f"/tickets/{conn_ticket['id']}",
+        json={**conn_ticket, "status": "Resuelto"},
+    )
+    assert still_down.status_code == 409
+    assert client.get("/mixers/mixer-1").json()["data"]["connection_alert_flag"] == 1
+
+    # Arranca la mesa en ese puerto y resuelve el ticket de conexión.
+    recovered_sim = X32Simulator(port=dead_port)
+    try:
+        resolved = client.put(
+            f"/tickets/{conn_ticket['id']}",
+            json={**conn_ticket, "status": "Resuelto"},
+        )
+        assert resolved.status_code == 200, resolved.text
+        assert resolved.json()["data"]["status"] == "Cerrado"
+        assert client.get("/mixers/mixer-1").json()["data"]["connection_alert_flag"] == 0
+
+        for tid in ("t-up-1", "t-up-2", "t-up-3", "t-down-1"):
+            t = ticket_data(client, tid)
+            assert t["status"] == "Ajustando"
+            assert t["auto_state"] == "adjusting"
+            assert t["attempts"] == 1
+            assert t["escalation_reason"] is None
+
+        assert fader_to_db(recovered_sim.get_send_level(1, 1)) == pytest.approx(0.5)
+        assert fader_to_db(recovered_sim.get_send_level(2, 2)) == pytest.approx(0.5)
+        assert fader_to_db(recovered_sim.get_send_level(3, 3)) == pytest.approx(0.5)
+        assert fader_to_db(recovered_sim.get_send_level(4, 4)) == pytest.approx(-0.5)
+        assert ticket_data(client, "t-fb")["status"] == "Abierto"
+    finally:
+        recovered_sim.close()
+
+    # Una nueva caída posterior vuelve a poner la flag en 1 y crea un nuevo ticket.
+    res = client.post(
+        "/tickets/",
+        json=make_ticket(id="t-after-drop", problem="Subir volumen", createdAt=2000),
+    )
+    assert res.status_code == 200, res.text
+    assert client.get("/mixers/mixer-1").json()["data"]["connection_alert_flag"] == 1
+    conn_tickets_after = [
+        t
+        for t in client.get("/tickets/").json()["data"]
+        if t["performerId"] == "system-mixer-connection"
+    ]
+    assert len(conn_tickets_after) == 2

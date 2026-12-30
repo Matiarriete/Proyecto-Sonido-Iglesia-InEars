@@ -185,7 +185,7 @@ const MixerManager: React.FC = () => {
   }
 
   const field =
-    'w-full bg-gray-800 text-white p-2 rounded border border-gray-600 disabled:opacity-60 disabled:cursor-not-allowed';
+    'w-full bg-[var(--stage-input-bg)] text-white p-2 rounded border border-[var(--stage-border)] disabled:opacity-60 disabled:cursor-not-allowed';
 
   return (
     <div>
@@ -217,7 +217,7 @@ const MixerManager: React.FC = () => {
         ))}
         <button
           onClick={handleAdd}
-          className="px-3 py-2 rounded bg-gray-700 text-white"
+          className="px-3 py-2 rounded bg-[var(--stage-control-bg)] hover:bg-[var(--stage-control-hover)] border border-[var(--stage-border)] text-brand-text transition-colors"
         >
           + Añadir mesa
         </button>
@@ -225,7 +225,14 @@ const MixerManager: React.FC = () => {
 
       <div className="grid md:grid-cols-2 gap-6">
         <div className="bg-brand-surface border border-[var(--stage-border)] p-5 rounded-lg">
-          <h3 className="text-lg font-bold mb-4">Configuración</h3>
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h3 className="text-lg font-bold">Configuración</h3>
+            {(editing.connection_alert_flag ?? 0) === 1 && (
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-full border border-red-500/60 bg-red-500/20 text-red-300">
+                Alerta de conexión activa
+              </span>
+            )}
+          </div>
           <div className="space-y-3">
             <label className="block text-sm">
               Nombre
@@ -251,7 +258,7 @@ const MixerManager: React.FC = () => {
                 Puerto OSC
                 <input
                   type="number"
-                  className={field}
+                  className={`${field} tabular-nums`}
                   value={editing.port}
                   disabled={!isEditing}
                   onChange={(e) => change('port', Number(e.target.value))}
@@ -279,7 +286,7 @@ const MixerManager: React.FC = () => {
                 <input
                   type="number"
                   step="0.1"
-                  className={field}
+                  className={`${field} tabular-nums`}
                   value={editing.step_db}
                   disabled={!isEditing}
                   onChange={(e) => change('step_db', Number(e.target.value))}
@@ -291,7 +298,7 @@ const MixerManager: React.FC = () => {
                   type="number"
                   min="1"
                   max="10"
-                  className={field}
+                  className={`${field} tabular-nums`}
                   value={editing.max_attempts}
                   disabled={!isEditing}
                   onChange={(e) => change('max_attempts', Number(e.target.value))}
@@ -327,13 +334,13 @@ const MixerManager: React.FC = () => {
               <button
                 onClick={handleTest}
                 disabled={busy}
-                className="bg-gray-600 text-white font-bold py-2 px-4 rounded disabled:opacity-50"
+                className="bg-[var(--stage-control-bg)] hover:bg-[var(--stage-control-hover)] border border-[var(--stage-border)] text-brand-text font-bold py-2 px-4 rounded transition-colors disabled:opacity-50"
               >
                 Probar conexión
               </button>
             </div>
             {testResult && (
-              <p className={`text-sm ${testResult.ok ? 'text-green-400' : 'text-brand-danger'}`}>
+              <p className={`text-sm tabular-nums ${testResult.ok ? 'text-green-400' : 'text-brand-danger'}`}>
                 {testResult.ok
                   ? `Conexión OK (${testResult.latency_ms} ms)`
                   : `Sin conexión: ${testResult.error}`}
@@ -355,7 +362,7 @@ const MixerManager: React.FC = () => {
                 type="number"
                 min="1"
                 max={modelSpec.channels}
-                className={field}
+                className={`${field} tabular-nums`}
                 value={channel}
                 onChange={(e) => setChannel(Number(e.target.value))}
               />
@@ -366,7 +373,7 @@ const MixerManager: React.FC = () => {
                 type="number"
                 min="1"
                 max={modelSpec.buses}
-                className={field}
+                className={`${field} tabular-nums`}
                 value={bus}
                 onChange={(e) => setBus(Number(e.target.value))}
               />
@@ -375,17 +382,17 @@ const MixerManager: React.FC = () => {
           <button
             onClick={handleRead}
             disabled={busy}
-            className="w-full bg-gray-700 text-white font-bold py-2 rounded mb-4 disabled:opacity-50"
+            className="w-full bg-[var(--stage-control-bg)] hover:bg-[var(--stage-control-hover)] border border-[var(--stage-border)] text-brand-text font-bold py-2 rounded mb-4 transition-colors disabled:opacity-50"
           >
             Leer estado
           </button>
 
           {state && (
-            <div className="mb-4 p-3 rounded bg-gray-900/60">
-              <p className="text-lg font-bold text-brand-accent">
+            <div className="mb-4 p-3 rounded bg-[var(--stage-surface-muted)] border border-[var(--stage-border)]">
+              <p className="text-lg font-bold text-brand-accent tabular-nums">
                 {state.db.toFixed(1)} dB
               </p>
-              <p className="text-sm text-brand-text-secondary">
+              <p className="text-sm text-brand-text-secondary tabular-nums">
                 envío {state.send_on ? 'activo' : 'MUTEADO'} · nivel {state.level.toFixed(3)}
               </p>
             </div>
@@ -397,10 +404,14 @@ const MixerManager: React.FC = () => {
                 key={delta}
                 onClick={() => handleNudge(delta)}
                 disabled={busy}
-                className="bg-brand-secondary text-white font-bold py-2 rounded disabled:opacity-50"
+                className={`font-bold py-2 rounded border transition-colors tabular-nums text-sm disabled:opacity-50 ${
+                  delta < 0
+                    ? 'bg-[var(--stage-control-bg)] hover:bg-[var(--stage-control-hover)] border-[var(--stage-border)] text-brand-text'
+                    : 'bg-brand-primary/20 hover:bg-brand-primary/35 border-brand-primary/60 text-brand-primary'
+                }`}
               >
                 {delta > 0 ? '+' : ''}
-                {delta.toFixed(1)}
+                {delta.toFixed(1)} dB
               </button>
             ))}
           </div>

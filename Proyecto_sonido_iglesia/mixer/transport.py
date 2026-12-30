@@ -102,7 +102,13 @@ class OscClient:
                 data, _ = self._socket.recvfrom(65535)
             except socket.timeout:
                 continue
-            except OSError:
+            except (ConnectionResetError, InterruptedError):
+                # En Windows, un UDP a un puerto cerrado genera ICMP Port Unreachable
+                # (WSAECONNRESET) en el siguiente recvfrom; no debe matar el hilo.
+                continue
+            except OSError as exc:
+                if not self._closed and getattr(exc, "winerror", None) == 10054:
+                    continue
                 break
 
             try:

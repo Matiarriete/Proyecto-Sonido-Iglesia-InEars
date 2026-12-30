@@ -69,14 +69,14 @@ const AutoAdjustPrompt: React.FC<AutoAdjustPromptProps> = ({ ticket }) => {
           : 'Estamos ajustando tu canal solo en tu in-ear.'}
       </p>
 
-      <div className="mb-6 text-left bg-gray-900/50 p-4 rounded-md space-y-1">
-        <p className="text-md">
+      <div className="mb-6 text-left bg-[var(--stage-surface-muted)] border border-[var(--stage-border)] p-4 rounded-md space-y-1">
+        <p className="text-md tabular-nums">
           <span className="font-bold text-brand-text-secondary">Intento:</span>{' '}
           {attempts} de {maximum}
         </p>
         <p className="text-md">
           <span className="font-bold text-brand-text-secondary">Cambio aplicado:</span>{' '}
-          <span className="font-semibold text-brand-accent">{changeLabel}</span>
+          <span className="font-semibold text-brand-accent tabular-nums">{changeLabel}</span>
         </p>
         <p className="text-md">
           <span className="font-bold text-brand-text-secondary">Problema:</span> {ticket.problem}
@@ -85,14 +85,7 @@ const AutoAdjustPrompt: React.FC<AutoAdjustPromptProps> = ({ ticket }) => {
 
       <p className="text-xl font-semibold mb-6">¿Se oye bien ahora?</p>
 
-      <div className="flex flex-col sm:flex-row justify-center gap-3">
-        <button
-          onClick={() => respond(true)}
-          disabled={busy}
-          className="w-full sm:w-1/2 p-4 text-lg font-bold bg-brand-success text-white rounded-lg disabled:opacity-50 hover:bg-green-500 transition-colors"
-        >
-          Sí, se oye bien
-        </button>
+      <div className="flex flex-col-reverse sm:flex-row justify-center gap-3">
         <button
           onClick={() => respond(false)}
           disabled={busy}
@@ -100,12 +93,19 @@ const AutoAdjustPrompt: React.FC<AutoAdjustPromptProps> = ({ ticket }) => {
         >
           {attempts >= maximum ? 'Sin mejora' : 'Sigue igual'}
         </button>
+        <button
+          onClick={() => respond(true)}
+          disabled={busy}
+          className="w-full sm:w-1/2 p-4 text-lg font-bold bg-brand-success text-white rounded-lg disabled:opacity-50 hover:bg-green-500 transition-colors"
+        >
+          Sí, se oye bien
+        </button>
       </div>
 
       <button
         onClick={callTechnician}
         disabled={busy}
-        className="mt-4 text-sm text-brand-text-secondary underline hover:text-brand-text disabled:opacity-50"
+        className="mt-4 w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-lg border border-[var(--stage-border)] bg-[var(--stage-control-bg)] hover:bg-[var(--stage-control-hover)] text-sm font-semibold text-brand-text transition-colors disabled:opacity-50"
       >
         Que venga el técnico
       </button>

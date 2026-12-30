@@ -12,7 +12,13 @@ export enum TicketStatus {
   ESCALADO = 'Escalado',
 }
 
-export type AutoState = 'none' | 'adjusting' | 'resolved' | 'escalated' | 'disabled';
+export type AutoState =
+  | 'none'
+  | 'adjusting'
+  | 'resolved'
+  | 'escalated'
+  | 'waiting_connection'
+  | 'disabled';
 
 export interface Instrument {
   id: string;
@@ -70,6 +76,7 @@ export interface Mixer {
   max_attempts: number;
   min_db: number;
   max_db: number;
+  connection_alert_flag?: number;
 }
 
 export interface MixerAction {
@@ -111,4 +118,13 @@ export interface ConnectionTest {
   port?: number;
   model?: string;
   error?: string;
+}
+
+export interface MixerConnectionStatus {
+  state: 'unknown' | 'none' | 'connected' | 'disconnected';
+  mixerId?: string;
+  mixerName?: string;
+  endpoint?: string;
+  latencyMs?: number | null;
+  error?: string | null;
 }

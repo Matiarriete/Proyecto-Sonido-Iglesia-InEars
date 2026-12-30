@@ -21,17 +21,19 @@ const TicketHistory: React.FC = () => {
   const getStatusColor = (status: TicketStatus) => {
     switch (status) {
       case TicketStatus.ABIERTO:
-        return 'bg-yellow-500/20 text-yellow-400 border-yellow-500';
+        return 'bg-yellow-500/20 text-yellow-300 border-yellow-500/60';
+      case TicketStatus.ASIGNADO:
+        return 'bg-sky-500/20 text-sky-300 border-sky-500/60';
       case TicketStatus.RESUELTO:
-        return 'bg-blue-500/20 text-blue-400 border-blue-500';
+        return 'bg-blue-500/20 text-blue-400 border-blue-500/60';
       case TicketStatus.CERRADO:
-        return 'bg-green-500/20 text-green-400 border-green-500';
+        return 'bg-green-500/20 text-green-400 border-green-500/60';
       case TicketStatus.AJUSTANDO:
-        return 'bg-blue-500/20 text-blue-400 border-blue-500';
+        return 'bg-blue-500/20 text-blue-400 border-blue-500/60';
       case TicketStatus.ESCALADO:
-        return 'bg-red-500/20 text-red-400 border-red-500';
+        return 'bg-red-500/20 text-red-400 border-red-500/60';
       default:
-        return 'bg-gray-500/20 text-gray-400 border-gray-500';
+        return 'bg-gray-500/20 text-gray-300 border-gray-500/60';
     }
   };
 
@@ -47,7 +49,7 @@ const TicketHistory: React.FC = () => {
       className={`whitespace-nowrap px-3 py-1 text-sm font-medium rounded-full transition-colors ${
         filter === value
           ? 'bg-brand-primary text-white'
-          : 'bg-brand-surface border border-[var(--stage-border)] hover:bg-gray-700'
+          : 'bg-brand-surface border border-[var(--stage-border)] hover:bg-[var(--stage-control-hover)]'
       }`}
     >
       {label}
@@ -70,8 +72,8 @@ const TicketHistory: React.FC = () => {
 
       <div className="bg-brand-surface border border-[var(--stage-border)] rounded-lg shadow-lg overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-700">
-            <thead className="bg-gray-800">
+          <table className="min-w-full divide-y divide-[var(--stage-divider)]">
+            <thead className="bg-[var(--stage-surface-muted)]">
               <tr>
                 <th
                   scope="col"
@@ -105,9 +107,9 @@ const TicketHistory: React.FC = () => {
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-700">
+            <tbody className="divide-y divide-[var(--stage-divider)]">
               {filteredTickets.map((ticket) => (
-                <tr key={ticket.id}>
+                <tr key={ticket.id} className="hover:bg-[var(--stage-control-bg)]/50 transition-colors">
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-brand-text">
                     {ticket.performerName}
                   </td>
@@ -127,7 +129,7 @@ const TicketHistory: React.FC = () => {
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-brand-text">
                     {ticket.assignedTo || 'Sin asignar'}
                   </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-brand-text-secondary">
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-brand-text-secondary tabular-nums">
                     {new Date(ticket.updatedAt).toLocaleString('es-ES')}
                   </td>
                 </tr>

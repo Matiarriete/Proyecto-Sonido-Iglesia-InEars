@@ -51,6 +51,7 @@ _EXTRA_COLUMNS: Dict[str, Dict[str, str]] = {
         "max_attempts": "INTEGER DEFAULT 3",
         "min_db": "FLOAT DEFAULT -50.0",
         "max_db": "FLOAT DEFAULT 10.0",
+        "connection_alert_flag": "INTEGER DEFAULT 0",
     },
     "mixer_actions": {
         "actor_id": "VARCHAR",

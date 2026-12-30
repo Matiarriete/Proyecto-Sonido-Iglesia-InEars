@@ -46,7 +46,7 @@ class TicketBase(BaseModel):
     assignedTo: Optional[str] = None
 
     # Estado del lazo automático
-    auto_state: Optional[str] = None  # none|adjusting|resolved|escalated|disabled
+    auto_state: Optional[str] = None  # none|adjusting|resolved|escalated|waiting_connection|disabled
     attempts: int = 0
     max_attempts: int = 3
     step_db: float = 0.5
@@ -146,7 +146,13 @@ class User(UserFields):
 
 
 class Mixer(MixerBase):
+    connection_alert_flag: int = 0
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("connection_alert_flag", mode="before")
+    @classmethod
+    def _coerce_alert_flag(cls, value):
+        return 0 if value is None else int(value)
 
 
 class MixerAction(MixerActionBase):
@@ -216,6 +222,7 @@ class DBMixer(Base):
     max_attempts = Column(Integer, nullable=True)
     min_db = Column(Float, nullable=True)
     max_db = Column(Float, nullable=True)
+    connection_alert_flag = Column(Integer, default=0, nullable=False)
 
 
 class DBMixerAction(Base):

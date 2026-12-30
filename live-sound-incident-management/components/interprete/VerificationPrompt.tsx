@@ -34,7 +34,7 @@ const VerificationPrompt: React.FC<VerificationPromptProps> = ({ ticket }) => {
         El ajuste automático o el técnico marcaron tu ticket como resuelto. ¿Oyes bien ahora?
       </p>
 
-      <div className="mb-6 text-left bg-gray-900/50 p-4 rounded-md">
+      <div className="mb-6 text-left bg-[var(--stage-surface-muted)] border border-[var(--stage-border)] p-4 rounded-md">
         <p className="text-md">
           <span className="font-bold text-brand-text-secondary">Problema:</span> {ticket.problem}
         </p>
@@ -46,7 +46,7 @@ const VerificationPrompt: React.FC<VerificationPromptProps> = ({ ticket }) => {
         )}
       </div>
 
-      <div className="flex flex-col sm:flex-row justify-center gap-3">
+      <div className="flex flex-col-reverse sm:flex-row justify-center gap-3">
         <button
           onClick={() => handleConfirmation(false)}
           disabled={busy}

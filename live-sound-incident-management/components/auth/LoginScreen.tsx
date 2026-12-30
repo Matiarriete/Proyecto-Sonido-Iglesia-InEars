@@ -58,19 +58,21 @@ const LoginScreen: React.FC = () => {
     <button
       onClick={() => handleSelectUser(user)}
       disabled={busy}
-      className="w-full text-left p-4 rounded-lg bg-brand-surface border border-[var(--stage-border)] hover:bg-brand-primary transition-colors duration-200 disabled:opacity-60"
+      className="group w-full text-left p-4 rounded-lg bg-brand-surface border border-[var(--stage-border)] hover:border-brand-primary hover:bg-brand-primary/15 focus:outline-none focus:ring-2 focus:ring-brand-primary transition-colors duration-200 disabled:opacity-60"
     >
       <div className="flex items-center justify-between gap-2">
-        <p className="text-lg font-semibold">{user.name}</p>
+        <p className="text-lg font-semibold group-hover:text-brand-primary transition-colors">
+          {user.name}
+        </p>
         {user.role === UserRole.TECNICO && user.has_pin && (
-          <span className="text-xs px-2 py-0.5 rounded-full bg-gray-800 text-brand-text-secondary border border-gray-600">
+          <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--stage-control-bg)] text-brand-text-secondary border border-[var(--stage-border)]">
             PIN
           </span>
         )}
       </div>
       <p className="text-sm text-brand-text-secondary">
         {user.role === UserRole.TECNICO
-          ? `Técnico${user.has_pin ? ' · Protegido con PIN' : ''}`
+          ? 'Técnico'
           : findInstrumentName(user.instrumentId)}
       </p>
     </button>
@@ -79,6 +81,11 @@ const LoginScreen: React.FC = () => {
   return (
     <div className="min-h-screen flex items-center justify-center p-4">
       <div className="w-full max-w-4xl mx-auto">
+        <img
+          src="/icons/icon.svg"
+          alt="Sonido Iglesia InEars"
+          className="h-14 w-14 mx-auto mb-3 rounded-2xl shadow-lg"
+        />
         <h1 className="text-3xl sm:text-4xl font-bold text-center mb-2 text-brand-primary">
           Sonido Iglesia InEars
         </h1>
@@ -150,7 +157,7 @@ const LoginScreen: React.FC = () => {
               value={pin}
               onChange={(e) => setPin(e.target.value)}
               placeholder="PIN"
-              className="w-full p-3 text-center text-2xl tracking-widest bg-gray-900 text-white border border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary mb-3"
+              className="w-full p-3 text-center text-2xl tracking-widest tabular-nums bg-[var(--stage-input-bg)] text-white border border-[var(--stage-border)] rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary mb-3"
             />
             {error && (
               <p className="text-sm text-brand-danger mb-3 text-center">{error}</p>
@@ -164,7 +171,7 @@ const LoginScreen: React.FC = () => {
                   setError(null);
                 }}
                 disabled={busy}
-                className="flex-1 py-2.5 px-4 rounded-lg bg-gray-700 hover:bg-gray-600 font-semibold"
+                className="flex-1 py-2.5 px-4 rounded-lg bg-[var(--stage-control-bg)] hover:bg-[var(--stage-control-hover)] border border-[var(--stage-border)] text-brand-text font-semibold transition-colors"
               >
                 Cancelar
               </button>

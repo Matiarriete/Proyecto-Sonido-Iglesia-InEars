@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { useDataContext } from '../../hooks/useData';
-import { Instrument, PredefinedProblem } from '../../types';
-import { PREDEFINED_PROBLEMS } from '../../constants';
+import { Instrument, PredefinedProblem, Ticket } from '../../types';
+import { AUTO_PROBLEMS, PREDEFINED_PROBLEMS } from '../../constants';
 
 interface CreateTicketFormProps {
-  onTicketCreated: () => void;
+  onTicketCreated: (ticket: Ticket) => void;
 }
 
 const CreateTicketForm: React.FC<CreateTicketFormProps> = ({ onTicketCreated }) => {
@@ -29,12 +29,12 @@ const CreateTicketForm: React.FC<CreateTicketFormProps> = ({ onTicketCreated }) 
     setIsSubmitting(true);
     setError(null);
     try {
-      await createTicket(
+      const created = await createTicket(
         currentUser,
         selectedProblem.label,
         selectedProblem.type === 'instrument' ? selectedInstrument! : undefined
       );
-      onTicketCreated();
+      onTicketCreated(created);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo enviar la incidencia.');
       setIsSubmitting(false);
@@ -68,19 +68,34 @@ const CreateTicketForm: React.FC<CreateTicketFormProps> = ({ onTicketCreated }) 
           1. Elige el problema:
         </h3>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {PREDEFINED_PROBLEMS.map((problem) => (
-            <button
-              key={problem.label}
-              onClick={() => handleProblemClick(problem)}
-              className={`p-3 sm:p-4 text-center font-semibold rounded-md transition-all duration-200 min-h-[5.5rem] flex items-center justify-center ${
-                selectedProblem?.label === problem.label
-                  ? 'bg-brand-primary text-white ring-2 ring-offset-2 ring-offset-brand-surface ring-brand-primary'
-                  : 'bg-gray-700 hover:bg-gray-600'
-              }`}
-            >
-              {problem.label}
-            </button>
-          ))}
+          {PREDEFINED_PROBLEMS.map((problem) => {
+            const isSelected = selectedProblem?.label === problem.label;
+            const isAuto = AUTO_PROBLEMS.includes(problem.label);
+            return (
+              <button
+                key={problem.label}
+                onClick={() => handleProblemClick(problem)}
+                className={`p-3 sm:p-4 text-center font-semibold rounded-md transition-all duration-200 min-h-[5.5rem] flex flex-col gap-1 items-center justify-center ${
+                  isSelected
+                    ? 'bg-brand-primary text-white ring-2 ring-offset-2 ring-offset-brand-surface ring-brand-primary'
+                    : 'bg-[var(--stage-control-bg)] hover:bg-[var(--stage-control-hover)] border border-[var(--stage-border)]'
+                }`}
+              >
+                <span>{problem.label}</span>
+                {isAuto && (
+                  <span
+                    className={`text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded border ${
+                      isSelected
+                        ? 'bg-white/20 text-white border-white/30'
+                        : 'bg-brand-primary/20 text-brand-primary border-brand-primary/40'
+                    }`}
+                  >
+                    Auto
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -90,22 +105,30 @@ const CreateTicketForm: React.FC<CreateTicketFormProps> = ({ onTicketCreated }) 
             2. Selecciona el instrumento:
           </h3>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            {activeInstruments.map((inst) => (
-              <button
-                key={inst.id}
-                onClick={() => {
-                  setSelectedInstrument(inst);
-                  setError(null);
-                }}
-                className={`p-3 sm:p-4 text-center font-semibold rounded-md transition-all duration-200 min-h-[5rem] flex items-center justify-center ${
-                  selectedInstrument?.id === inst.id
-                    ? 'bg-brand-secondary text-white ring-2 ring-offset-2 ring-offset-brand-surface ring-brand-secondary'
-                    : 'bg-gray-700 hover:bg-gray-600'
-                }`}
-              >
-                {inst.name}
-              </button>
-            ))}
+            {activeInstruments.map((inst) => {
+              const isOwn = currentUser?.instrumentId === inst.id;
+              return (
+                <button
+                  key={inst.id}
+                  onClick={() => {
+                    setSelectedInstrument(inst);
+                    setError(null);
+                  }}
+                  className={`p-3 sm:p-4 text-center font-semibold rounded-md transition-all duration-200 min-h-[5rem] flex flex-col gap-1 items-center justify-center ${
+                    selectedInstrument?.id === inst.id
+                      ? 'bg-brand-secondary text-white ring-2 ring-offset-2 ring-offset-brand-surface ring-brand-secondary'
+                      : 'bg-[var(--stage-control-bg)] hover:bg-[var(--stage-control-hover)] border border-[var(--stage-border)]'
+                  }`}
+                >
+                  <span>{inst.name}</span>
+                  {isOwn && (
+                    <span className="text-[11px] font-medium opacity-80">
+                      Tu instrumento
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -121,7 +144,7 @@ const CreateTicketForm: React.FC<CreateTicketFormProps> = ({ onTicketCreated }) 
           (selectedProblem.type === 'instrument' && !selectedInstrument) ||
           isSubmitting
         }
-        className="w-full mt-2 p-4 text-xl font-bold bg-brand-success text-white rounded-lg disabled:bg-gray-500 disabled:cursor-not-allowed hover:bg-green-500 transition-colors"
+        className="w-full mt-2 p-4 text-xl font-bold bg-brand-success text-white rounded-lg disabled:bg-[var(--stage-control-bg)] disabled:text-brand-text-secondary disabled:border disabled:border-[var(--stage-border)] disabled:cursor-not-allowed hover:bg-green-500 transition-colors"
       >
         {isSubmitting ? 'Enviando...' : 'Enviar aviso'}
       </button>
