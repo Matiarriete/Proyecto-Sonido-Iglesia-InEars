@@ -60,3 +60,4 @@ Thumbs.db
 # Archivos específicos del proyecto
 metadata.json.backup
 app.db.backup
+.auth_secret

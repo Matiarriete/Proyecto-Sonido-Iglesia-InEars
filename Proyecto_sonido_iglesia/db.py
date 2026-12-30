@@ -80,7 +80,7 @@ def ensure_schema(target_engine=None) -> None:
                     connection.execute(
                         text(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
                     )
-    init_admin()
+    init_admin(target_engine=target)
 
 
 def get_db():

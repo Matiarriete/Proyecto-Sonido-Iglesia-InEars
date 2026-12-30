@@ -14,6 +14,23 @@
   --color-brand-danger: #ef4444;
 }
 
+:root {
+  --stage-border: #2f2f2f;
+}
+
+/* Modo Escenario: fondo negro OLED y mayor contraste para poca luz. */
+html[data-theme="stage"] {
+  --color-brand-bg: #000000;
+  --color-brand-surface: #0a0a0a;
+  --color-brand-text: #ffffff;
+  --color-brand-text-secondary: #d1d5db;
+  --color-brand-primary: #60a5fa;
+  --color-brand-accent: #fbbf24;
+  --color-brand-success: #4ade80;
+  --color-brand-danger: #f87171;
+  --stage-border: #4b5563;
+}
+
 @keyframes fade-in {
   from {
     opacity: 0;

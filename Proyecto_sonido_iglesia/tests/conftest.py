@@ -16,15 +16,24 @@ if BACKEND_DIR not in sys.path:
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 
 import main  # noqa: E402
+from auth import create_token, hash_pin  # noqa: E402
 from db import Base, get_db  # noqa: E402
 from mixer.registry import close_all  # noqa: E402
-from mixer.simulator import X32Simulator  # noqa: E402
+from mixer.simulator import X32Simulator, XAirSimulator  # noqa: E402
 from Models import DBInstrument, DBMixer, DBUser  # noqa: E402
 
 
 @pytest.fixture()
 def simulator():
     sim = X32Simulator()
+    yield sim
+    sim.close()
+    close_all()
+
+
+@pytest.fixture()
+def xair_simulator():
+    sim = XAirSimulator(model="XR18")
     yield sim
     sim.close()
     close_all()
@@ -59,6 +68,7 @@ def test_db(simulator):
                 name="Técnico",
                 isActive=True,
                 role="TECNICO",
+                pin=hash_pin("1234"),
             ),
             DBMixer(
                 id="mixer-1",
@@ -92,8 +102,17 @@ def test_db(simulator):
 
 
 @pytest.fixture()
-def client(test_db):
+def anon_client(test_db):
     return TestClient(main.app)
+
+
+@pytest.fixture()
+def client(test_db):
+    session = test_db()
+    tech = session.get(DBUser, "user-tecnico")
+    token = create_token(tech)
+    session.close()
+    return TestClient(main.app, headers={"Authorization": f"Bearer {token}"})
 
 
 def make_ticket(**overrides):

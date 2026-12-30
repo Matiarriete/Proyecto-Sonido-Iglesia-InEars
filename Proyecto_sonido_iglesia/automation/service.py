@@ -12,6 +12,7 @@ y el lazo sobrevive a un reinicio del backend.
 
 from __future__ import annotations
 
+import json
 import math
 import time
 import uuid
@@ -21,8 +22,7 @@ from sqlalchemy.orm import Session
 
 from mixer.errors import MixerError
 from mixer.fader import DB_EPSILON, clamp_db, db_to_fader, fader_to_db
-from mixer.registry import get_driver
-from mixer.x32 import X32Driver
+from mixer.registry import XAIR_MODELS, MixerDriver, get_driver
 from Models import DBInstrument, DBMixer, DBMixerAction, DBTicket, DBUser
 
 # Estados de ticket compartidos con el frontend.
@@ -70,8 +70,10 @@ def get_mixer(db: Session, mixer_id: Optional[str] = None) -> Optional[DBMixer]:
     )
 
 
-def driver_for(mixer: DBMixer) -> X32Driver:
-    return get_driver(mixer.ip_address, mixer.port or 10023)
+def driver_for(mixer: DBMixer) -> MixerDriver:
+    model = (mixer.model or "X32").upper()
+    default_port = 10024 if model in XAIR_MODELS else 10023
+    return get_driver(mixer.ip_address, mixer.port or default_port, model=model)
 
 
 def _last_action(db: Session, ticket_id: str) -> Optional[DBMixerAction]:
@@ -241,10 +243,12 @@ def _record_action(
     bus: int,
     level_before: float,
     level_after: float,
-    driver: X32Driver,
+    driver: MixerDriver,
     attempt: Optional[int] = None,
     error: Optional[str] = None,
     actor: str = "auto",
+    actor_id: Optional[str] = None,
+    meta_data: Optional[dict] = None,
 ) -> DBMixerAction:
     return DBMixerAction(
         id=_new_id("act"),
@@ -262,6 +266,8 @@ def _record_action(
         applied_at=now_ms(),
         error=error,
         actor=actor,
+        actor_id=actor_id,
+        meta_data=json.dumps(meta_data, ensure_ascii=False) if meta_data else None,
     )
 
 
@@ -309,7 +315,12 @@ def takeover(ticket: DBTicket, db: Session) -> DBTicket:
     )
 
 
-def undo(ticket: DBTicket, db: Session) -> list[DBMixerAction]:
+def undo(
+    ticket: DBTicket,
+    db: Session,
+    actor_id: Optional[str] = None,
+    actor_name: Optional[str] = None,
+) -> list[DBMixerAction]:
     """Revierte en orden inverso todos los ajustes automáticos del ticket."""
     actions = (
         db.query(DBMixerAction)
@@ -338,6 +349,20 @@ def undo(ticket: DBTicket, db: Session) -> list[DBMixerAction]:
                 "revisa la mesa antes de continuar"
             )
         action.reverted_at = now_ms()
+        if actor_id or actor_name:
+            meta: dict = {}
+            if action.meta_data:
+                try:
+                    parsed = json.loads(action.meta_data)
+                    if isinstance(parsed, dict):
+                        meta = parsed
+                except ValueError:
+                    pass
+            if actor_id:
+                meta["reverted_by_id"] = actor_id
+            if actor_name:
+                meta["reverted_by_name"] = actor_name
+            action.meta_data = json.dumps(meta, ensure_ascii=False)
         # Confirmar cada reversión: si falla una posterior, las anteriores
         # no se pierden y el técnico puede ver lo que ya se deshizo.
         db.commit()
@@ -352,8 +377,14 @@ def undo(ticket: DBTicket, db: Session) -> list[DBMixerAction]:
 
 
 def nudge(
-    mixer: DBMixer, channel: int, bus: int, delta_db: float, db: Session,
+    mixer: DBMixer,
+    channel: int,
+    bus: int,
+    delta_db: float,
+    db: Session,
     ticket_id: Optional[str] = None,
+    actor_id: Optional[str] = None,
+    meta_data: Optional[dict] = None,
 ) -> tuple[DBMixerAction, dict]:
     """Ajuste manual del técnico sobre un envío, también auditado."""
     driver = driver_for(mixer)
@@ -380,8 +411,17 @@ def nudge(
         raise AutomationBlocked("No se pudo verificar el ajuste en la mesa")
 
     action = _record_action(
-        ticket_id, mixer, channel, bus, current, new_level, driver,
-        attempt=0, actor="tecnico",
+        ticket_id,
+        mixer,
+        channel,
+        bus,
+        current,
+        new_level,
+        driver,
+        attempt=0,
+        actor="tecnico",
+        actor_id=actor_id,
+        meta_data=meta_data,
     )
     db.add(action)
     db.commit()

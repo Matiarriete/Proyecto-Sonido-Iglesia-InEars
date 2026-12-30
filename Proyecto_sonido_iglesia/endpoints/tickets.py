@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 import Responses
+from auth import require_technician
 from automation import AutomationBlocked
 from automation import service as automation
 from db import get_db
@@ -9,10 +10,12 @@ from Models import (
     ConfirmRequest,
     DBMixerAction,
     DBTicket,
+    DBUser,
     MixerAction,
     Ticket,
     TicketBase,
 )
+from realtime import hub
 
 router = APIRouter(prefix="/tickets", tags=["tickets"])
 
@@ -50,7 +53,9 @@ def get_tickets(db: Session = Depends(get_db)):
 
 @router.get("/{ticket_id}")
 async def get_ticket(ticket_id: str, db: Session = Depends(get_db)):
-    return Responses.set_response_unique(Ticket.model_validate(_get_or_404(ticket_id, db)))
+    return Responses.set_response_unique(
+        Ticket.model_validate(_get_or_404(ticket_id, db))
+    )
 
 
 @router.get("/{ticket_id}/actions")
@@ -77,7 +82,9 @@ async def create_ticket(ticket: TicketBase, db: Session = Depends(get_db)):
     # Aquí arranca el lazo automático, si el ticket es elegible.
     automation.start_auto_if_eligible(orm, db)
     db.refresh(orm)
-    return Responses.set_response_unique(Ticket.model_validate(orm))
+    payload = Ticket.model_validate(orm)
+    await hub.broadcast("ticket.created", payload.model_dump())
+    return Responses.set_response_unique(payload)
 
 
 @router.put("/{ticket_id}")
@@ -92,7 +99,9 @@ async def update_ticket(
     item.updatedAt = automation.now_ms()
     db.commit()
     db.refresh(item)
-    return Responses.set_response_unique(Ticket.model_validate(item))
+    payload = Ticket.model_validate(item)
+    await hub.broadcast("ticket.updated", payload.model_dump())
+    return Responses.set_response_unique(payload)
 
 
 @router.post("/{ticket_id}/confirm")
@@ -106,7 +115,9 @@ async def confirm_ticket(
     except AutomationBlocked as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     db.refresh(item)
-    return Responses.set_response_unique(Ticket.model_validate(item))
+    ticket_payload = Ticket.model_validate(item)
+    await hub.broadcast("ticket.updated", ticket_payload.model_dump())
+    return Responses.set_response_unique(ticket_payload)
 
 
 @router.post("/{ticket_id}/takeover")
@@ -115,20 +126,28 @@ async def takeover_ticket(ticket_id: str, db: Session = Depends(get_db)):
     item = _get_or_404(ticket_id, db)
     automation.takeover(item, db)
     db.refresh(item)
-    return Responses.set_response_unique(Ticket.model_validate(item))
+    payload = Ticket.model_validate(item)
+    await hub.broadcast("ticket.updated", payload.model_dump())
+    return Responses.set_response_unique(payload)
 
 
 @router.post("/{ticket_id}/undo")
-async def undo_ticket(ticket_id: str, db: Session = Depends(get_db)):
+async def undo_ticket(
+    ticket_id: str,
+    db: Session = Depends(get_db),
+    tech: DBUser = Depends(require_technician),
+):
     """Revierte todos los ajustes automáticos aplicados al ticket."""
     item = _get_or_404(ticket_id, db)
     try:
-        actions = automation.undo(item, db)
+        actions = automation.undo(item, db, actor_id=tech.id, actor_name=tech.name)
     except AutomationBlocked as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     db.refresh(item)
+    payload = Ticket.model_validate(item)
+    await hub.broadcast("ticket.updated", payload.model_dump())
     return {
-        "data": Ticket.model_validate(item).model_dump(),
+        "data": payload.model_dump(),
         "actions": [MixerAction.model_validate(a).model_dump() for a in actions],
         "count": len(actions),
     }

@@ -2,16 +2,18 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 import Responses
+from auth import require_technician
 from automation import AutomationBlocked
 from automation import service as automation
 from db import get_db
 from mixer.errors import MixerError
 from mixer.registry import invalidate
-from Models import DBMixer, Mixer, MixerAction, MixerBase, NudgeRequest
+from Models import DBMixer, DBUser, Mixer, MixerAction, MixerBase, NudgeRequest
+from realtime import hub
 
 router = APIRouter(prefix="/mixers", tags=["mixers"])
 
-SUPPORTED_MODELS = {"X32", "M32"}
+SUPPORTED_MODELS = {"X32", "M32", "XR18", "MR18"}
 
 
 def _get_or_404(mixer_id: str, db: Session) -> DBMixer:
@@ -47,35 +49,60 @@ async def get_mixer(mixer_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/")
-async def create_mixer(mixer: MixerBase, db: Session = Depends(get_db)):
+async def create_mixer(
+    mixer: MixerBase,
+    db: Session = Depends(get_db),
+    _tech: DBUser = Depends(require_technician),
+):
     _validate_model(mixer.model)
     orm = DBMixer(**mixer.model_dump())
+    orm.model = orm.model.upper()
     db.add(orm)
     db.commit()
     db.refresh(orm)
     invalidate(orm.ip_address, orm.port)
-    return Responses.set_response_unique(Mixer.model_validate(orm))
+    payload = Mixer.model_validate(orm)
+    await hub.broadcast("mixer.updated", payload.model_dump())
+    return Responses.set_response_unique(payload)
 
 
 @router.put("/{mixer_id}")
 async def update_mixer(
-    mixer_id: str, mixer: MixerBase, db: Session = Depends(get_db)
+    mixer_id: str,
+    mixer: MixerBase,
+    db: Session = Depends(get_db),
+    _tech: DBUser = Depends(require_technician),
 ):
     _validate_model(mixer.model)
     item = _get_or_404(mixer_id, db)
-    old_address, old_port = item.ip_address, item.port
+    old_address, old_port, old_model = (
+        item.ip_address,
+        item.port,
+        (item.model or "X32").upper(),
+    )
     for key, value in mixer.model_dump().items():
         setattr(item, key, value)
+    item.model = (item.model or "X32").upper()
     db.commit()
     db.refresh(item)
-    if (old_address, old_port) != (item.ip_address, item.port):
+    if (old_address, old_port, old_model) != (
+        item.ip_address,
+        item.port,
+        item.model,
+    ):
         invalidate(old_address, old_port)
         invalidate(item.ip_address, item.port)
-    return Responses.set_response_unique(Mixer.model_validate(item))
+    payload = Mixer.model_validate(item)
+    await hub.broadcast("mixer.updated", payload.model_dump())
+    return Responses.set_response_unique(payload)
 
 
 @router.delete("/{mixer_id}")
-async def delete_mixer(mixer_id: str, db: Session = Depends(get_db)):
+async def delete_mixer(
+    mixer_id: str,
+    db: Session = Depends(get_db),
+    _tech: DBUser = Depends(require_technician),
+):
     """Elimina una mesa concreta y cierra su driver OSC."""
     item = _get_or_404(mixer_id, db)
     deleted = Mixer.model_validate(item)
@@ -83,11 +110,16 @@ async def delete_mixer(mixer_id: str, db: Session = Depends(get_db)):
     db.delete(item)
     db.commit()
     invalidate(address, port)
+    await hub.broadcast("mixer.deleted", {"id": mixer_id})
     return Responses.set_response_unique(deleted)
 
 
 @router.post("/{mixer_id}/test")
-async def test_mixer(mixer_id: str, db: Session = Depends(get_db)):
+async def test_mixer(
+    mixer_id: str,
+    db: Session = Depends(get_db),
+    _tech: DBUser = Depends(require_technician),
+):
     """Comprueba que la mesa responde por OSC."""
     item = _get_or_404(mixer_id, db)
     try:
@@ -103,6 +135,7 @@ async def test_mixer(mixer_id: str, db: Session = Depends(get_db)):
             "latency_ms": latency,
             "ip": item.ip_address,
             "port": item.port,
+            "model": item.model,
         },
         "count": 1,
     }
@@ -114,6 +147,7 @@ async def mixer_state(
     channel: int = 1,
     bus: int = 1,
     db: Session = Depends(get_db),
+    _tech: DBUser = Depends(require_technician),
 ):
     """Lee el estado actual de un envío canal → bus."""
     item = _get_or_404(mixer_id, db)
@@ -126,13 +160,23 @@ async def mixer_state(
 
 @router.post("/{mixer_id}/nudge")
 async def nudge_mixer(
-    mixer_id: str, payload: NudgeRequest, db: Session = Depends(get_db)
+    mixer_id: str,
+    payload: NudgeRequest,
+    db: Session = Depends(get_db),
+    tech: DBUser = Depends(require_technician),
 ):
-    """Ajuste manual del técnico (±0.5 / ±1 dB), también registrado."""
+    """Ajuste manual del técnico (±0.5 / ±1 dB), también registrado y auditado."""
     item = _get_or_404(mixer_id, db)
     try:
         action, state = automation.nudge(
-            item, payload.channel, payload.bus, payload.db, db, payload.ticket_id
+            item,
+            payload.channel,
+            payload.bus,
+            payload.db,
+            db,
+            payload.ticket_id,
+            actor_id=tech.id,
+            meta_data={"actor_name": tech.name},
         )
     except AutomationBlocked as error:
         raise HTTPException(status_code=409, detail=str(error)) from error

@@ -6,6 +6,8 @@ const UserManager: React.FC = () => {
   const { users, addUser, instruments, updateUser } = useDataContext();
   const [newUserName, setNewUserName] = useState('');
   const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [newPin, setNewPin] = useState('');
+  const [clearPin, setClearPin] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleAddUser = async () => {
@@ -19,18 +21,37 @@ const UserManager: React.FC = () => {
     }
   };
 
+  const openEdit = (user: User) => {
+    setEditingUser({ ...user });
+    setNewPin('');
+    setClearPin(false);
+    setError(null);
+  };
+
   const handleUpdate = async () => {
     if (!editingUser) return;
     try {
+      let pinPayload: string | undefined;
+      if (editingUser.role === UserRole.TECNICO) {
+        if (clearPin) {
+          pinPayload = '';
+        } else if (newPin.trim() !== '') {
+          pinPayload = newPin.trim();
+        }
+      }
+
       await updateUser(
         editingUser.id,
         editingUser.name,
         editingUser.isActive,
         editingUser.role,
         editingUser.instrumentId ?? null,
-        editingUser.aux_bus ?? null
+        editingUser.aux_bus ?? null,
+        pinPayload
       );
       setEditingUser(null);
+      setNewPin('');
+      setClearPin(false);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al guardar');
@@ -44,7 +65,7 @@ const UserManager: React.FC = () => {
     <div>
       <h2 className="text-2xl font-bold mb-4">Usuarios</h2>
 
-      <div className="bg-brand-surface p-4 rounded-lg mb-6">
+      <div className="bg-brand-surface border border-[var(--stage-border)] p-4 rounded-lg mb-6">
         <h3 className="text-lg font-semibold mb-2">Nuevo usuario</h3>
         <div className="flex space-x-2">
           <input
@@ -63,7 +84,7 @@ const UserManager: React.FC = () => {
         </div>
       </div>
 
-      <div className="bg-brand-surface rounded-lg shadow-lg">
+      <div className="bg-brand-surface border border-[var(--stage-border)] rounded-lg shadow-lg">
         <ul className="divide-y divide-gray-700">
           {users.map((user) => (
             <li key={user.id} className="p-4 flex justify-between items-center">
@@ -81,9 +102,20 @@ const UserManager: React.FC = () => {
                     Bus in-ear: {user.aux_bus ?? 'sin asignar'}
                   </span>
                 )}
+                {user.role === UserRole.TECNICO && (
+                  <span
+                    className={`ml-3 text-xs px-2 py-0.5 rounded-full border ${
+                      user.has_pin
+                        ? 'border-green-600/60 text-green-300 bg-green-950/40'
+                        : 'border-amber-600/60 text-amber-300 bg-amber-950/40'
+                    }`}
+                  >
+                    {user.has_pin ? 'PIN configurado' : 'Sin PIN'}
+                  </span>
+                )}
               </div>
               <button
-                onClick={() => setEditingUser({ ...user })}
+                onClick={() => openEdit(user)}
                 className="text-sm bg-gray-600 hover:bg-gray-500 text-white font-bold py-1 px-3 rounded"
               >
                 Editar
@@ -96,8 +128,8 @@ const UserManager: React.FC = () => {
       {error && <p className="mt-3 text-sm text-brand-danger">{error}</p>}
 
       {editingUser && (
-        <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50">
-          <div className="bg-brand-surface p-6 rounded-lg shadow-xl w-full max-w-md">
+        <div className="fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-50">
+          <div className="bg-brand-surface border border-[var(--stage-border)] p-6 rounded-lg shadow-xl w-full max-w-md">
             <h3 className="text-lg font-bold mb-4">Editar usuario</h3>
             <input
               type="text"
@@ -123,12 +155,45 @@ const UserManager: React.FC = () => {
               }
             >
               <option value="">-- Selecciona --</option>
-              {[UserRole.INTERPRETE, UserRole.TECNICO].map((role) => (
-                <option key={role} value={role}>
-                  {role}
-                </option>
-              ))}
+              <option value={UserRole.INTERPRETE}>Músico (INTERPRETE)</option>
+              <option value={UserRole.TECNICO}>Técnico (TECNICO)</option>
             </select>
+
+            {editingUser.role === UserRole.TECNICO && (
+              <div className="mb-4 p-3 rounded-lg bg-gray-900/60 border border-gray-700">
+                <label htmlFor="techPin" className="block text-sm mb-1 font-medium">
+                  PIN de acceso ({editingUser.has_pin ? 'configurado' : 'sin configurar'})
+                </label>
+                <input
+                  id="techPin"
+                  type="password"
+                  inputMode="numeric"
+                  disabled={clearPin}
+                  value={newPin}
+                  onChange={(e) => setNewPin(e.target.value)}
+                  placeholder={
+                    editingUser.has_pin
+                      ? 'Dejar vacío para mantener el actual'
+                      : 'Ej. 1234'
+                  }
+                  className="w-full bg-gray-800 text-white p-2 rounded border border-gray-600 disabled:opacity-50"
+                />
+                {editingUser.has_pin && (
+                  <label className="mt-2 flex items-center text-xs text-brand-text-secondary">
+                    <input
+                      type="checkbox"
+                      checked={clearPin}
+                      onChange={(e) => {
+                        setClearPin(e.target.checked);
+                        if (e.target.checked) setNewPin('');
+                      }}
+                      className="h-3.5 w-3.5 mr-2"
+                    />
+                    Eliminar PIN actual
+                  </label>
+                )}
+              </div>
+            )}
 
             {editingUser.role === UserRole.INTERPRETE && (
               <>

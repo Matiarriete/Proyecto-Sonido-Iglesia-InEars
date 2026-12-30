@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Sonido Iglesia InEars">
+  <rect width="512" height="512" rx="108" fill="#0b0f1a" />
+  <rect x="28" y="28" width="456" height="456" rx="88" fill="none" stroke="#3b82f6" stroke-width="14" stroke-opacity="0.45" />
+  <path d="M128 280v-24c0-70.7 57.3-128 128-128s128 57.3 128 128v24" fill="none" stroke="#3b82f6" stroke-width="28" stroke-linecap="round" />
+  <rect x="108" y="256" width="56" height="118" rx="28" fill="#60a5fa" />
+  <rect x="348" y="256" width="56" height="118" rx="28" fill="#60a5fa" />
+  <rect x="208" y="232" width="20" height="84" rx="10" fill="#f59e0b" />
+  <rect x="246" y="196" width="20" height="156" rx="10" fill="#fbbf24" />
+  <rect x="284" y="246" width="20" height="64" rx="10" fill="#f59e0b" />
+</svg>

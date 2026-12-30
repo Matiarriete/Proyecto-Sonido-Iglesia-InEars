@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useDataContext } from '../../hooks/useData';
 import { ConnectionTest, Mixer, MixerState } from '../../types';
-import { MIXER_MODELS } from '../../constants';
+import { MIXER_MODEL_DEFAULTS, MIXER_MODELS } from '../../constants';
 
 const MixerManager: React.FC = () => {
   const {
@@ -38,8 +38,37 @@ const MixerManager: React.FC = () => {
     }
   }, [mixers, editing]);
 
+  const modelSpec =
+    MIXER_MODEL_DEFAULTS[(editing?.model || 'X32').toUpperCase()] ||
+    MIXER_MODEL_DEFAULTS.X32;
+
   const change = <K extends keyof Mixer>(key: K, value: Mixer[K]) => {
     setEditing((prev) => (prev ? { ...prev, [key]: value } : prev));
+    setMessage(null);
+  };
+
+  const handleModelChange = (nextModel: string) => {
+    setEditing((prev) => {
+      if (!prev) return prev;
+      const prevDefaults =
+        MIXER_MODEL_DEFAULTS[prev.model.toUpperCase()] || MIXER_MODEL_DEFAULTS.X32;
+      const nextDefaults =
+        MIXER_MODEL_DEFAULTS[nextModel.toUpperCase()] || MIXER_MODEL_DEFAULTS.X32;
+
+      return {
+        ...prev,
+        model: nextModel,
+        port: prev.port === prevDefaults.port ? nextDefaults.port : prev.port,
+        bus_available:
+          prev.bus_available === prevDefaults.buses
+            ? nextDefaults.buses
+            : Math.min(prev.bus_available, nextDefaults.buses),
+      };
+    });
+    const nextDefaults =
+      MIXER_MODEL_DEFAULTS[nextModel.toUpperCase()] || MIXER_MODEL_DEFAULTS.X32;
+    setChannel((c) => Math.min(c, nextDefaults.channels));
+    setBus((b) => Math.min(b, nextDefaults.buses));
     setMessage(null);
   };
 
@@ -139,7 +168,7 @@ const MixerManager: React.FC = () => {
     return (
       <div>
         <h2 className="text-2xl font-bold mb-4">Mesa de sonido</h2>
-        <div className="bg-brand-surface p-6 rounded-lg">
+        <div className="bg-brand-surface border border-[var(--stage-border)] p-6 rounded-lg">
           <p className="mb-4 text-brand-text-secondary">
             Todavía no hay ninguna mesa configurada.
           </p>
@@ -167,7 +196,12 @@ const MixerManager: React.FC = () => {
           <button
             key={mixer.id}
             onClick={() => {
+              const spec =
+                MIXER_MODEL_DEFAULTS[(mixer.model || 'X32').toUpperCase()] ||
+                MIXER_MODEL_DEFAULTS.X32;
               setEditing({ ...mixer });
+              setChannel((c) => Math.min(c, spec.channels));
+              setBus((b) => Math.min(b, spec.buses));
               setIsEditing(false);
               setTestResult(null);
               setState(null);
@@ -175,7 +209,7 @@ const MixerManager: React.FC = () => {
             className={`px-3 py-2 rounded ${
               editing.id === mixer.id
                 ? 'bg-brand-primary text-white'
-                : 'bg-brand-surface text-brand-text-secondary'
+                : 'bg-brand-surface border border-[var(--stage-border)] text-brand-text-secondary'
             }`}
           >
             {mixer.name}
@@ -190,7 +224,7 @@ const MixerManager: React.FC = () => {
       </div>
 
       <div className="grid md:grid-cols-2 gap-6">
-        <div className="bg-brand-surface p-5 rounded-lg">
+        <div className="bg-brand-surface border border-[var(--stage-border)] p-5 rounded-lg">
           <h3 className="text-lg font-bold mb-4">Configuración</h3>
           <div className="space-y-3">
             <label className="block text-sm">
@@ -230,7 +264,7 @@ const MixerManager: React.FC = () => {
                 className={field}
                 value={editing.model}
                 disabled={!isEditing}
-                onChange={(e) => change('model', e.target.value)}
+                onChange={(e) => handleModelChange(e.target.value)}
               >
                 {MIXER_MODELS.map((model) => (
                   <option key={model} value={model}>
@@ -275,7 +309,8 @@ const MixerManager: React.FC = () => {
               <span>Ajuste automático activado</span>
             </label>
             <p className="text-xs text-brand-text-secondary">
-              La X32/M32 usa el puerto UDP 10023. El backend debe estar en la misma red que la mesa.
+              {modelSpec.familyLabel}: {modelSpec.channels} canales, {modelSpec.buses} buses,
+              puerto UDP {modelSpec.port}. El backend debe estar en la misma red que la mesa.
             </p>
             <div className="flex gap-2">
               <button
@@ -308,29 +343,29 @@ const MixerManager: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-brand-surface p-5 rounded-lg">
+        <div className="bg-brand-surface border border-[var(--stage-border)] p-5 rounded-lg">
           <h3 className="text-lg font-bold mb-4">Monitorizar y ajustar</h3>
           <p className="text-sm text-brand-text-secondary mb-4">
             Consulta un envío canal → bus y haz ajustes manuales. También quedan registrados.
           </p>
           <div className="grid grid-cols-2 gap-3 mb-4">
             <label className="block text-sm">
-              Canal
+              Canal (1–{modelSpec.channels})
               <input
                 type="number"
                 min="1"
-                max="32"
+                max={modelSpec.channels}
                 className={field}
                 value={channel}
                 onChange={(e) => setChannel(Number(e.target.value))}
               />
             </label>
             <label className="block text-sm">
-              Bus
+              Bus (1–{modelSpec.buses})
               <input
                 type="number"
                 min="1"
-                max="16"
+                max={modelSpec.buses}
                 className={field}
                 value={bus}
                 onChange={(e) => setBus(Number(e.target.value))}
@@ -372,7 +407,7 @@ const MixerManager: React.FC = () => {
         </div>
       </div>
 
-      <div className="mt-6 border-t border-gray-700 pt-4">
+      <div className="mt-6 border-t border-[var(--stage-border)] pt-4">
         <button
           onClick={handleDeleteCurrent}
           disabled={busy || !editing}
