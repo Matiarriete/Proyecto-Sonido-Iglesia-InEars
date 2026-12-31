@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import time
 import uuid
 from typing import Optional
@@ -434,3 +435,157 @@ def nudge(
         "send_on": driver.read_send_on(channel, bus),
     }
     return action, state
+
+
+_PLACEHOLDER_NAME_RE = re.compile(
+    r"^(ch|channel|canal|bus|mixbus|aux|in|return|fx)\s*\d+$", re.IGNORECASE
+)
+
+
+def is_placeholder_name(name: str) -> bool:
+    """True si el nombre está vacío o coincide con una etiqueta genérica de fábrica."""
+    cleaned = (name or "").strip()
+    return not cleaned or bool(_PLACEHOLDER_NAME_RE.match(cleaned))
+
+
+def sync_names_from_mixer(
+    mixer: DBMixer, db: Session
+) -> tuple[dict, list[DBInstrument], list[DBUser]]:
+    """Lee los nombres de canales y buses de la mesa y los sincroniza con BD.
+
+    - Canales → `DBInstrument` (`channel`).
+    - Buses → `DBUser` con rol `INTERPRETE` (`aux_bus`).
+
+    Crea los instrumentos/usuarios que no existan y reasigna los existentes
+    (comparación sin distinguir mayúsculas/minúsculas). Nunca modifica técnicos.
+    """
+    driver = driver_for(mixer)
+    names = driver.read_all_names(max_buses=mixer.bus_available)
+    raw_channels: dict[int, str] = names.get("channels", {})
+    raw_buses: dict[int, str] = names.get("buses", {})
+
+    existing_instruments = db.query(DBInstrument).all()
+    inst_by_key = {
+        (inst.name or "").strip().casefold(): inst
+        for inst in existing_instruments
+        if (inst.name or "").strip()
+    }
+    touched_instruments: dict[str, DBInstrument] = {}
+    instruments_created: list[dict] = []
+    instruments_updated: list[dict] = []
+    unassigned_instruments: list[dict] = []
+    seen_inst_keys: set[str] = set()
+
+    for ch in sorted(raw_channels):
+        name = raw_channels[ch].strip()
+        if is_placeholder_name(name):
+            continue
+        key = name.casefold()
+        if key in seen_inst_keys:
+            continue
+        seen_inst_keys.add(key)
+
+        target = inst_by_key.get(key)
+        for other in existing_instruments:
+            if other is not target and other.channel == ch:
+                unassigned_instruments.append(
+                    {"id": other.id, "name": other.name, "previous_channel": ch}
+                )
+                other.channel = None
+                touched_instruments[other.id] = other
+
+        if target is None:
+            new_inst = DBInstrument(
+                id=_new_id("inst"),
+                name=name,
+                isActive=True,
+                channel=ch,
+            )
+            db.add(new_inst)
+            existing_instruments.append(new_inst)
+            inst_by_key[key] = new_inst
+            touched_instruments[new_inst.id] = new_inst
+            instruments_created.append({"id": new_inst.id, "name": name, "channel": ch})
+        elif target.channel != ch or not target.isActive:
+            target.channel = ch
+            target.isActive = True
+            touched_instruments[target.id] = target
+            instruments_updated.append({"id": target.id, "name": target.name, "channel": ch})
+
+    existing_users = db.query(DBUser).all()
+    performer_by_key = {
+        (user.name or "").strip().casefold(): user
+        for user in existing_users
+        if user.role == "INTERPRETE" and (user.name or "").strip()
+    }
+    tech_keys = {
+        (user.name or "").strip().casefold()
+        for user in existing_users
+        if user.role == "TECNICO" and (user.name or "").strip()
+    }
+    touched_users: dict[str, DBUser] = {}
+    users_created: list[dict] = []
+    users_updated: list[dict] = []
+    unassigned_users: list[dict] = []
+    seen_user_keys: set[str] = set()
+
+    for bus in sorted(raw_buses):
+        name = raw_buses[bus].strip()
+        if is_placeholder_name(name):
+            continue
+        key = name.casefold()
+        if key in tech_keys or key in seen_user_keys:
+            continue
+        seen_user_keys.add(key)
+
+        target = performer_by_key.get(key)
+        for other in existing_users:
+            if (
+                other.role == "INTERPRETE"
+                and other is not target
+                and other.aux_bus == bus
+            ):
+                unassigned_users.append(
+                    {"id": other.id, "name": other.name, "previous_bus": bus}
+                )
+                other.aux_bus = None
+                touched_users[other.id] = other
+
+        if target is None:
+            new_user = DBUser(
+                id=_new_id("user"),
+                name=name,
+                isActive=True,
+                role="INTERPRETE",
+                aux_bus=bus,
+            )
+            db.add(new_user)
+            existing_users.append(new_user)
+            performer_by_key[key] = new_user
+            touched_users[new_user.id] = new_user
+            users_created.append({"id": new_user.id, "name": name, "aux_bus": bus})
+        elif target.aux_bus != bus or not target.isActive:
+            target.aux_bus = bus
+            target.isActive = True
+            touched_users[target.id] = target
+            users_updated.append({"id": target.id, "name": target.name, "aux_bus": bus})
+
+    if touched_instruments or touched_users:
+        db.commit()
+        for inst in touched_instruments.values():
+            db.refresh(inst)
+        for user in touched_users.values():
+            db.refresh(user)
+
+    summary = {
+        "channels_found": len(seen_inst_keys),
+        "buses_found": len(seen_user_keys),
+        "instruments_created": instruments_created,
+        "instruments_updated": instruments_updated,
+        "users_created": users_created,
+        "users_updated": users_updated,
+        "unassigned_instruments": unassigned_instruments,
+        "unassigned_users": unassigned_users,
+    }
+    return summary, list(touched_instruments.values()), list(touched_users.values())
+

@@ -49,6 +49,14 @@ class X32Driver:
         return f"/bus/{bus:02d}/mix/fader"
 
     @staticmethod
+    def channel_name_address(channel: int) -> str:
+        return f"/ch/{channel:02d}/config/name"
+
+    @staticmethod
+    def bus_name_address(bus: int) -> str:
+        return f"/bus/{bus:02d}/config/name"
+
+    @staticmethod
     def send_address(channel: int, bus: int) -> str:
         return f"/ch/{channel:02d}/mix/{bus:02d}/level"
 
@@ -81,6 +89,51 @@ class X32Driver:
                 f"Respuesta inesperada de la mesa para {address}: {value!r}"
             )
         return value
+
+    def _query_str(self, address: str) -> str:
+        args = self._client.query(f"{address}?")
+        if not args:
+            return ""
+        value = args[0]
+        return value.strip() if isinstance(value, str) else ""
+
+    def read_channel_name(self, channel: int) -> str:
+        """Nombre configurado en el scribble strip del canal."""
+        self._validate(channel)
+        return self._query_str(self.channel_name_address(channel))
+
+    def read_bus_name(self, bus: int) -> str:
+        """Nombre configurado en el scribble strip del bus."""
+        self._validate_bus(bus)
+        return self._query_str(self.bus_name_address(bus))
+
+    def read_all_names(
+        self, max_channels: int | None = None, max_buses: int | None = None
+    ) -> dict[str, dict[int, str]]:
+        """Lee todos los nombres no vacíos de canales y buses de la mesa."""
+        ch_limit = min(self.MAX_CHANNELS, int(max_channels)) if max_channels else self.MAX_CHANNELS
+        bus_limit = min(self.MAX_BUSES, int(max_buses)) if max_buses else self.MAX_BUSES
+
+        channels: dict[int, str] = {}
+        buses: dict[int, str] = {}
+
+        for ch in range(1, ch_limit + 1):
+            try:
+                name = self.read_channel_name(ch)
+            except MixerError:
+                continue
+            if name:
+                channels[ch] = name
+
+        for bus in range(1, bus_limit + 1):
+            try:
+                name = self.read_bus_name(bus)
+            except MixerError:
+                continue
+            if name:
+                buses[bus] = name
+
+        return {"channels": channels, "buses": buses}
 
     def read_send(self, channel: int, bus: int) -> float:
         """Nivel actual (0..1) del envío de `channel` al bus `bus`."""

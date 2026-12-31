@@ -17,6 +17,7 @@ import {
   MixerAction,
   MixerState,
   ConnectionTest,
+  SyncNamesResult,
 } from '../types';
 import { API_BASE_URL, AuthContext } from './AuthContext';
 
@@ -107,6 +108,7 @@ interface DataContextType {
   updateMixer: (id: string, changes: Partial<Mixer>) => Promise<void>;
   deleteMixer: (id: string) => Promise<void>;
   testMixer: (id: string) => Promise<ConnectionTest>;
+  syncMixerNames: (id: string) => Promise<SyncNamesResult>;
   getMixerState: (id: string, channel: number, bus: number) => Promise<MixerState>;
   nudgeMixer: (
     id: string,
@@ -118,6 +120,17 @@ interface DataContextType {
 }
 
 const noop = async () => {};
+
+const emptySyncResult: SyncNamesResult = {
+  channels_found: 0,
+  buses_found: 0,
+  instruments_created: [],
+  instruments_updated: [],
+  users_created: [],
+  users_updated: [],
+  unassigned_instruments: [],
+  unassigned_users: [],
+};
 
 const defaultContextValue: DataContextType = {
   tickets: [],
@@ -144,6 +157,7 @@ const defaultContextValue: DataContextType = {
   updateMixer: noop,
   deleteMixer: noop,
   testMixer: async () => ({ ok: false }),
+  syncMixerNames: async () => emptySyncResult,
   getMixerState: async () => ({ channel: 1, bus: 1, level: 0, db: 0, send_on: false }),
   nudgeMixer: async () => ({ channel: 1, bus: 1, level: 0, db: 0, send_on: false }),
 };
@@ -601,12 +615,27 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setMixers((prev) => prev.filter((m) => m.id !== id));
   };
 
-  const testMixer = (id: string) =>
-    apiFetch<ConnectionTest>(
+  const testMixer = async (id: string) => {
+    const result = await apiFetch<ConnectionTest>(
       `/mixers/${id}/test`,
       { method: 'POST' },
       authToken
-    ).then((r) => r.data);
+    );
+    if (result.data.sync) {
+      await fetchAll();
+    }
+    return result.data;
+  };
+
+  const syncMixerNames = async (id: string) => {
+    const result = await apiFetch<SyncNamesResult>(
+      `/mixers/${id}/sync-names`,
+      { method: 'POST' },
+      authToken
+    );
+    await fetchAll();
+    return result.data;
+  };
 
   const getMixerState = (id: string, channel: number, bus: number) =>
     apiFetch<MixerState>(
@@ -665,6 +694,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         updateMixer,
         deleteMixer,
         testMixer,
+        syncMixerNames,
         getMixerState,
         nudgeMixer,
       }}

@@ -104,6 +104,17 @@ export interface MixerState {
   send_on: boolean;
 }
 
+export interface SyncNamesResult {
+  channels_found: number;
+  buses_found: number;
+  instruments_created: Array<{ id: string; name: string; channel: number }>;
+  instruments_updated: Array<{ id: string; name: string; channel: number }>;
+  users_created: Array<{ id: string; name: string; aux_bus: number }>;
+  users_updated: Array<{ id: string; name: string; aux_bus: number }>;
+  unassigned_instruments: Array<{ id: string; name: string; previous_channel: number }>;
+  unassigned_users: Array<{ id: string; name: string; previous_bus: number }>;
+}
+
 export interface ConnectionTest {
   ok: boolean;
   latency_ms?: number | null;
@@ -111,4 +122,6 @@ export interface ConnectionTest {
   port?: number;
   model?: string;
   error?: string;
+  sync?: SyncNamesResult | null;
+  sync_error?: string | null;
 }

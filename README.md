@@ -119,11 +119,11 @@ necesita internet** para abrir la aplicación.
 
 ```bash
 cd Proyecto_sonido_iglesia
-# X32 / M32 (puerto 10023)
-python -m mixer.simulator --model X32 --port 10023
+# X32 / M32 (puerto 10023) con nombres de ejemplo (Matias, Samuel, Guitarra...)
+python -m mixer.simulator --model X32 --port 10023 --demo-names
 
 # XR18 / MR18 (puerto 10024)
-python -m mixer.simulator --model XR18 --port 10024
+python -m mixer.simulator --model XR18 --port 10024 --demo-names
 ```
 
 ### 2. Backend
@@ -184,7 +184,7 @@ npx tsc --noEmit && npm run build
 - `POST /tickets/{id}/confirm` · `/takeover` · `/undo`
 - `GET /tickets/{id}/actions`
 - `DELETE /mixers/{id}` elimina solo la mesa indicada.
-- `POST /mixers/{id}/test` · `/nudge`
+- `POST /mixers/{id}/test` (sincroniza nombres automáticamente salvo `?sync_names=false`) · `/sync-names` · `/nudge`
 - `GET /mixers/{id}/state?channel=&bus=`
 - `GET /health`
 

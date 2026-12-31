@@ -8,7 +8,16 @@ from automation import service as automation
 from db import get_db
 from mixer.errors import MixerError
 from mixer.registry import invalidate
-from Models import DBMixer, DBUser, Mixer, MixerAction, MixerBase, NudgeRequest
+from Models import (
+    DBMixer,
+    DBUser,
+    Instrument,
+    Mixer,
+    MixerAction,
+    MixerBase,
+    NudgeRequest,
+    User,
+)
 from realtime import hub
 
 router = APIRouter(prefix="/mixers", tags=["mixers"])
@@ -114,13 +123,23 @@ async def delete_mixer(
     return Responses.set_response_unique(deleted)
 
 
+async def _broadcast_sync_changes(touched_instruments, touched_users) -> None:
+    for inst in touched_instruments:
+        await hub.broadcast(
+            "instrument.updated", Instrument.model_validate(inst).model_dump()
+        )
+    for user in touched_users:
+        await hub.broadcast("user.updated", User.model_validate(user).model_dump())
+
+
 @router.post("/{mixer_id}/test")
 async def test_mixer(
     mixer_id: str,
+    sync_names: bool = True,
     db: Session = Depends(get_db),
     _tech: DBUser = Depends(require_technician),
 ):
-    """Comprueba que la mesa responde por OSC."""
+    """Comprueba que la mesa responde por OSC y sincroniza nombres automáticamente."""
     item = _get_or_404(mixer_id, db)
     try:
         latency = automation.driver_for(item).test_connection()
@@ -129,16 +148,49 @@ async def test_mixer(
             "data": {"ok": False, "latency_ms": None, "error": str(error)},
             "count": 1,
         }
-    return {
-        "data": {
-            "ok": True,
-            "latency_ms": latency,
-            "ip": item.ip_address,
-            "port": item.port,
-            "model": item.model,
-        },
-        "count": 1,
+
+    sync_summary = None
+    sync_error = None
+    if sync_names:
+        try:
+            sync_summary, touched_insts, touched_users = (
+                automation.sync_names_from_mixer(item, db)
+            )
+            await _broadcast_sync_changes(touched_insts, touched_users)
+        except MixerError as error:
+            sync_error = str(error)
+
+    data = {
+        "ok": True,
+        "latency_ms": latency,
+        "ip": item.ip_address,
+        "port": item.port,
+        "model": item.model,
+        "sync": sync_summary,
     }
+    if sync_error:
+        data["sync_error"] = sync_error
+    return {"data": data, "count": 1}
+
+
+@router.post("/{mixer_id}/sync-names")
+async def sync_mixer_names(
+    mixer_id: str,
+    db: Session = Depends(get_db),
+    _tech: DBUser = Depends(require_technician),
+):
+    """Sincroniza manualmente los nombres de canales y buses desde la mesa."""
+    item = _get_or_404(mixer_id, db)
+    try:
+        automation.driver_for(item).test_connection()
+        summary, touched_insts, touched_users = automation.sync_names_from_mixer(
+            item, db
+        )
+    except MixerError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+    await _broadcast_sync_changes(touched_insts, touched_users)
+    return Responses.set_response_unique(summary)
 
 
 @router.get("/{mixer_id}/state")

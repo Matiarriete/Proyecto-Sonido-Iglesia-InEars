@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useDataContext } from '../../hooks/useData';
-import { ConnectionTest, Mixer, MixerState } from '../../types';
+import { ConnectionTest, Mixer, MixerState, SyncNamesResult } from '../../types';
 import { MIXER_MODEL_DEFAULTS, MIXER_MODELS } from '../../constants';
 
 const MixerManager: React.FC = () => {
@@ -10,12 +10,14 @@ const MixerManager: React.FC = () => {
     updateMixer,
     deleteMixer,
     testMixer,
+    syncMixerNames,
     getMixerState,
     nudgeMixer,
   } = useDataContext();
   const [editing, setEditing] = useState<Mixer | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [testResult, setTestResult] = useState<ConnectionTest | null>(null);
+  const [syncResult, setSyncResult] = useState<SyncNamesResult | null>(null);
   const [state, setState] = useState<MixerState | null>(null);
   const [channel, setChannel] = useState(1);
   const [bus, setBus] = useState(1);
@@ -27,6 +29,7 @@ const MixerManager: React.FC = () => {
       setEditing(null);
       setIsEditing(false);
       setTestResult(null);
+      setSyncResult(null);
       setState(null);
       return;
     }
@@ -34,6 +37,7 @@ const MixerManager: React.FC = () => {
       setEditing({ ...mixers[0] });
       setIsEditing(false);
       setTestResult(null);
+      setSyncResult(null);
       setState(null);
     }
   }, [mixers, editing]);
@@ -130,10 +134,31 @@ const MixerManager: React.FC = () => {
   const handleTest = async () => {
     if (!editing) return;
     setBusy(true);
+    setMessage(null);
     try {
-      setTestResult(await testMixer(editing.id));
+      const result = await testMixer(editing.id);
+      setTestResult(result);
+      setSyncResult(result.sync ?? null);
     } catch (error) {
       setTestResult({ ok: false, error: error instanceof Error ? error.message : 'Error' });
+      setSyncResult(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSyncNames = async () => {
+    if (!editing) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const summary = await syncMixerNames(editing.id);
+      setSyncResult(summary);
+      setMessage('Nombres sincronizados correctamente desde la mesa.');
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : 'Error al sincronizar nombres'
+      );
     } finally {
       setBusy(false);
     }
@@ -204,6 +229,7 @@ const MixerManager: React.FC = () => {
               setBus((b) => Math.min(b, spec.buses));
               setIsEditing(false);
               setTestResult(null);
+              setSyncResult(null);
               setState(null);
             }}
             className={`px-3 py-2 rounded ${
@@ -310,9 +336,11 @@ const MixerManager: React.FC = () => {
             </label>
             <p className="text-xs text-brand-text-secondary">
               {modelSpec.familyLabel}: {modelSpec.channels} canales, {modelSpec.buses} buses,
-              puerto UDP {modelSpec.port}. El backend debe estar en la misma red que la mesa.
+              puerto UDP {modelSpec.port}. Al pulsar <strong>Probar conexión</strong> se
+              sincronizan automáticamente los nombres de canales y buses (creando usuarios e
+              instrumentos si no existen).
             </p>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 onClick={handleToggleEdit}
                 disabled={busy}
@@ -331,6 +359,13 @@ const MixerManager: React.FC = () => {
               >
                 Probar conexión
               </button>
+              <button
+                onClick={handleSyncNames}
+                disabled={busy}
+                className="bg-brand-secondary text-white font-bold py-2 px-4 rounded disabled:opacity-50"
+              >
+                Sincronizar nombres
+              </button>
             </div>
             {testResult && (
               <p className={`text-sm ${testResult.ok ? 'text-green-400' : 'text-brand-danger'}`}>
@@ -338,6 +373,77 @@ const MixerManager: React.FC = () => {
                   ? `Conexión OK (${testResult.latency_ms} ms)`
                   : `Sin conexión: ${testResult.error}`}
               </p>
+            )}
+            {testResult?.sync_error && (
+              <p className="text-xs text-brand-danger">
+                Aviso de sincronización: {testResult.sync_error}
+              </p>
+            )}
+            {syncResult && (
+              <div className="p-3 rounded bg-gray-900/60 border border-[var(--stage-border)] text-xs space-y-1">
+                <p className="font-semibold text-brand-primary">
+                  Sincronización de nombres ({syncResult.channels_found} canales,{' '}
+                  {syncResult.buses_found} buses)
+                </p>
+                {syncResult.users_created.length > 0 && (
+                  <p className="text-green-400">
+                    Usuarios creados:{' '}
+                    {syncResult.users_created
+                      .map((u) => `${u.name} (Bus ${u.aux_bus})`)
+                      .join(', ')}
+                  </p>
+                )}
+                {syncResult.users_updated.length > 0 && (
+                  <p className="text-brand-accent">
+                    Usuarios actualizados:{' '}
+                    {syncResult.users_updated
+                      .map((u) => `${u.name} (Bus ${u.aux_bus})`)
+                      .join(', ')}
+                  </p>
+                )}
+                {syncResult.instruments_created.length > 0 && (
+                  <p className="text-green-400">
+                    Instrumentos creados:{' '}
+                    {syncResult.instruments_created
+                      .map((i) => `${i.name} (Ch ${i.channel})`)
+                      .join(', ')}
+                  </p>
+                )}
+                {syncResult.instruments_updated.length > 0 && (
+                  <p className="text-brand-accent">
+                    Instrumentos actualizados:{' '}
+                    {syncResult.instruments_updated
+                      .map((i) => `${i.name} (Ch ${i.channel})`)
+                      .join(', ')}
+                  </p>
+                )}
+                {syncResult.unassigned_users.length > 0 && (
+                  <p className="text-brand-text-secondary">
+                    Buses liberados:{' '}
+                    {syncResult.unassigned_users
+                      .map((u) => `${u.name} (era Bus ${u.previous_bus})`)
+                      .join(', ')}
+                  </p>
+                )}
+                {syncResult.unassigned_instruments.length > 0 && (
+                  <p className="text-brand-text-secondary">
+                    Canales liberados:{' '}
+                    {syncResult.unassigned_instruments
+                      .map((i) => `${i.name} (era Ch ${i.previous_channel})`)
+                      .join(', ')}
+                  </p>
+                )}
+                {syncResult.users_created.length === 0 &&
+                  syncResult.users_updated.length === 0 &&
+                  syncResult.instruments_created.length === 0 &&
+                  syncResult.instruments_updated.length === 0 &&
+                  syncResult.unassigned_users.length === 0 &&
+                  syncResult.unassigned_instruments.length === 0 && (
+                    <p className="text-brand-text-secondary">
+                      Todo estaba ya actualizado (sin cambios nuevos).
+                    </p>
+                  )}
+              </div>
             )}
             {message && <p className="text-sm text-brand-accent">{message}</p>}
           </div>
