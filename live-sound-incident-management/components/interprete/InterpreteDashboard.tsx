@@ -27,9 +27,14 @@ const InterpreteDashboard: React.FC = () => {
     setMyTicket(activeTicket);
   }, [tickets, currentUser]);
 
-  const handleTicketCreated = () => {
-    setShowSuccess(true);
-    setTimeout(() => setShowSuccess(false), 3000);
+  const handleTicketCreated = (created: Ticket) => {
+    if (created.status === TicketStatus.ABIERTO) {
+      setShowSuccess(true);
+      setTimeout(() => setShowSuccess(false), 3000);
+    } else {
+      setMyTicket(created);
+      setShowSuccess(false);
+    }
   };
 
   if (showSuccess) {
@@ -52,12 +57,7 @@ const InterpreteDashboard: React.FC = () => {
         <AutoAdjustPrompt ticket={myTicket} />
       ) : myTicket?.status === TicketStatus.ESCALADO ||
         myTicket?.status === TicketStatus.ASIGNADO ? (
-        <div>
-          <MyTicketStatus ticket={myTicket} />
-          <p className="mt-4 text-center text-brand-text-secondary">
-            Un técnico va a revisarlo en la mesa.
-          </p>
-        </div>
+        <MyTicketStatus ticket={myTicket} />
       ) : myTicket?.status === TicketStatus.RESUELTO ? (
         <VerificationPrompt ticket={myTicket} />
       ) : myTicket ? (

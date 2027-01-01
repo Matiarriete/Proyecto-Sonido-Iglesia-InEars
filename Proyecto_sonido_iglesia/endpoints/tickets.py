@@ -8,9 +8,11 @@ from automation import service as automation
 from db import get_db
 from Models import (
     ConfirmRequest,
+    DBMixer,
     DBMixerAction,
     DBTicket,
     DBUser,
+    Mixer,
     MixerAction,
     Ticket,
     TicketBase,
@@ -80,7 +82,14 @@ async def create_ticket(ticket: TicketBase, db: Session = Depends(get_db)):
     db.refresh(orm)
 
     # Aquí arranca el lazo automático, si el ticket es elegible.
-    automation.start_auto_if_eligible(orm, db)
+    _, alert_ticket = automation.start_auto_if_eligible(orm, db)
+    if alert_ticket is not None:
+        alert_payload = Ticket.model_validate(alert_ticket)
+        await hub.broadcast("ticket.created", alert_payload.model_dump())
+        if alert_ticket.mixer_id:
+            mixer = db.get(DBMixer, alert_ticket.mixer_id)
+            if mixer is not None:
+                await hub.broadcast("mixer.updated", Mixer.model_validate(mixer).model_dump())
     db.refresh(orm)
     payload = Ticket.model_validate(orm)
     await hub.broadcast("ticket.created", payload.model_dump())
@@ -92,6 +101,34 @@ async def update_ticket(
     ticket_id: str, ticket: TicketBase, db: Session = Depends(get_db)
 ):
     item = _get_or_404(ticket_id, db)
+    if (
+        automation.is_connection_ticket(item)
+        and ticket.status in (automation.STATUS_RESOLVED, automation.STATUS_CLOSED)
+        and item.status != automation.STATUS_CLOSED
+    ):
+        for key, value in ticket.model_dump().items():
+            if key in _AUTO_FIELDS or key == "status":
+                continue
+            setattr(item, key, value)
+        try:
+            replayed, mixer, new_alert = automation.resolve_connection_ticket(item, db)
+        except AutomationBlocked as error:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        db.refresh(item)
+        payload = Ticket.model_validate(item)
+        await hub.broadcast("ticket.updated", payload.model_dump())
+        if mixer is not None:
+            db.refresh(mixer)
+            await hub.broadcast("mixer.updated", Mixer.model_validate(mixer).model_dump())
+        for queued in replayed:
+            db.refresh(queued)
+            await hub.broadcast("ticket.updated", Ticket.model_validate(queued).model_dump())
+        if new_alert is not None:
+            db.refresh(new_alert)
+            await hub.broadcast("ticket.created", Ticket.model_validate(new_alert).model_dump())
+        return Responses.set_response_unique(payload)
+
     for key, value in ticket.model_dump().items():
         if key in _AUTO_FIELDS:
             continue
@@ -111,9 +148,15 @@ async def confirm_ticket(
     """Respuesta del músico: ¿ha mejorado después del último ajuste?"""
     item = _get_or_404(ticket_id, db)
     try:
-        automation.confirm(item, payload.improved, db)
+        _, alert_ticket = automation.confirm(item, payload.improved, db)
     except AutomationBlocked as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    if alert_ticket is not None:
+        await hub.broadcast("ticket.created", Ticket.model_validate(alert_ticket).model_dump())
+        if alert_ticket.mixer_id:
+            mixer = db.get(DBMixer, alert_ticket.mixer_id)
+            if mixer is not None:
+                await hub.broadcast("mixer.updated", Mixer.model_validate(mixer).model_dump())
     db.refresh(item)
     ticket_payload = Ticket.model_validate(item)
     await hub.broadcast("ticket.updated", ticket_payload.model_dump())

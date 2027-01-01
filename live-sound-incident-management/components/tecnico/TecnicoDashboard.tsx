@@ -6,6 +6,7 @@ import UserManager from './UserManager';
 import MixerManager from './MixerManager';
 import { useDataContext } from '../../hooks/useData';
 import { TicketStatus } from '../../types';
+import { CONNECTION_TICKET_PERFORMER_ID } from '../../constants';
 import { playAlertSound } from '../../utils/alertSound';
 
 type Tab = 'inbox' | 'history' | 'instruments' | 'users' | 'mixers';
@@ -73,10 +74,10 @@ const TecnicoDashboard: React.FC = () => {
   }) => (
     <button
       onClick={() => setActiveTab(tab)}
-      className={`whitespace-nowrap px-3 sm:px-4 py-2 text-base sm:text-lg font-semibold rounded-t-lg transition-colors flex items-center gap-2 ${
+      className={`whitespace-nowrap px-3 sm:px-4 py-2 text-base sm:text-lg font-semibold rounded-t-lg border-b-2 transition-colors flex items-center gap-2 ${
         activeTab === tab
-          ? 'bg-brand-surface text-brand-primary'
-          : 'bg-transparent text-brand-text-secondary hover:text-brand-text'
+          ? 'border-brand-primary bg-brand-surface text-brand-primary'
+          : 'border-transparent bg-transparent text-brand-text-secondary hover:text-brand-text'
       }`}
     >
       <span>{label}</span>
@@ -105,9 +106,11 @@ const TecnicoDashboard: React.FC = () => {
         >
           <div>
             <p className="font-bold">
-              {lastAlert.kind === 'escalated'
-                ? 'Ticket escalado al técnico'
-                : 'Nuevo ticket recibido'}
+              {lastAlert.ticket.performerId === CONNECTION_TICKET_PERFORMER_ID
+                ? 'Fallo de conexión con la mesa'
+                : lastAlert.kind === 'escalated'
+                  ? 'Ticket escalado al técnico'
+                  : 'Nuevo ticket recibido'}
             </p>
             <p className="text-sm mt-0.5">
               <span className="font-semibold">{lastAlert.ticket.performerName}:</span>{' '}
@@ -160,7 +163,7 @@ const TecnicoDashboard: React.FC = () => {
         <button
           type="button"
           onClick={() => setSoundEnabled((prev) => !prev)}
-          className="flex-shrink-0 mb-1 px-2.5 py-1 text-xs rounded border border-gray-600 bg-brand-surface text-brand-text-secondary hover:text-brand-text"
+          className="flex-shrink-0 mb-1 px-2.5 py-1 text-xs rounded border border-[var(--stage-border)] bg-[var(--stage-control-bg)] hover:bg-[var(--stage-control-hover)] text-brand-text-secondary hover:text-brand-text transition-colors"
           title="Activar o silenciar alertas sonoras"
         >
           {soundEnabled ? 'Sonido ON' : 'Sonido OFF'}

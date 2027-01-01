@@ -28,15 +28,22 @@ from Models import DBInstrument, DBMixer, DBMixerAction, DBTicket, DBUser
 
 # Estados de ticket compartidos con el frontend.
 STATUS_OPEN = "Abierto"
+STATUS_ASSIGNED = "Asignado"
 STATUS_ADJUSTING = "Ajustando"
 STATUS_ESCALATED = "Escalado"
 STATUS_RESOLVED = "Resuelto"
+STATUS_CLOSED = "Cerrado"
 
 AUTO_NONE = "none"
 AUTO_ADJUSTING = "adjusting"
 AUTO_RESOLVED = "resolved"
 AUTO_ESCALATED = "escalated"
+AUTO_WAITING_CONNECTION = "waiting_connection"
 AUTO_DISABLED = "disabled"
+
+CONNECTION_TICKET_PERFORMER_ID = "system-mixer-connection"
+CONNECTION_TICKET_PERFORMER_NAME = "Sistema"
+CONNECTION_TICKET_PROBLEM = "Fallo de conexión con la mesa"
 
 # Etiquetas exactas de `constants.ts` que se pueden ajustar automáticamente.
 AUTO_PROBLEMS: dict[str, int] = {
@@ -113,6 +120,11 @@ def _resolve_target(
     return channel, bus, instrument.name if instrument is not None else None
 
 
+def is_connection_ticket(ticket: DBTicket) -> bool:
+    """Indica si el ticket es la alerta de sistema por fallo de conexión."""
+    return ticket.performerId == CONNECTION_TICKET_PERFORMER_ID
+
+
 def escalate(ticket: DBTicket, db: Session, reason: str) -> DBTicket:
     """Pasa el ticket al técnico con el motivo y lo ya aplicado."""
     ticket.status = STATUS_ESCALATED
@@ -124,13 +136,66 @@ def escalate(ticket: DBTicket, db: Session, reason: str) -> DBTicket:
     return ticket
 
 
-def start_auto_if_eligible(ticket: DBTicket, db: Session) -> DBTicket:
+def _handle_connection_failure(
+    ticket: DBTicket, mixer: DBMixer, error: Exception, db: Session
+) -> Optional[DBTicket]:
+    """Marca el ticket en espera de conexión y crea un único aviso al técnico por mesa."""
+    now = now_ms()
+    ticket.status = STATUS_ESCALATED
+    ticket.auto_state = AUTO_WAITING_CONNECTION
+    ticket.priority = "alta"
+    ticket.mixer_id = mixer.id
+    ticket.escalation_reason = (
+        f"Sin conexión con la mesa {mixer.name} ({mixer.ip_address}:{mixer.port}). "
+        "En espera de reconexión."
+    )
+    ticket.updatedAt = now
+
+    alert_ticket: Optional[DBTicket] = None
+    if (mixer.connection_alert_flag or 0) == 0:
+        mixer.connection_alert_flag = 1
+        alert_ticket = DBTicket(
+            id=_new_id("ticket-conn"),
+            performerId=CONNECTION_TICKET_PERFORMER_ID,
+            performerName=CONNECTION_TICKET_PERFORMER_NAME,
+            problem=CONNECTION_TICKET_PROBLEM,
+            instrumentId=None,
+            instrumentName=f"{mixer.name} ({mixer.ip_address}:{mixer.port})",
+            status=STATUS_ESCALATED,
+            createdAt=now,
+            updatedAt=now,
+            assignedTo="",
+            auto_state=AUTO_NONE,
+            attempts=0,
+            max_attempts=0,
+            step_db=0.0,
+            escalation_reason=(
+                f"No se pudo conectar con la mesa {mixer.name} "
+                f"({mixer.ip_address}:{mixer.port}). Revisa la conexión de red "
+                "o que la mesa esté encendida."
+            ),
+            priority="alta",
+            mixer_id=mixer.id,
+        )
+        db.add(alert_ticket)
+        db.commit()
+        db.refresh(alert_ticket)
+        db.refresh(mixer)
+    else:
+        db.commit()
+
+    return alert_ticket
+
+
+def start_auto_if_eligible(
+    ticket: DBTicket, db: Session
+) -> tuple[DBTicket, Optional[DBTicket]]:
     """Decide si un ticket recién creado entra en el lazo automático."""
     mixer = get_mixer(db)
     if mixer is None or not mixer.auto_mode:
-        return ticket
+        return ticket, None
     if ticket.problem.strip() not in AUTO_PROBLEMS:
-        return ticket
+        return ticket, None
 
     channel, bus, instrument_name = _resolve_target(ticket, db)
     if not channel or not bus:
@@ -139,7 +204,7 @@ def start_auto_if_eligible(ticket: DBTicket, db: Session) -> DBTicket:
             missing.append("bus de monitores del músico")
         if not channel:
             missing.append("canal del instrumento")
-        return escalate(ticket, db, "Falta configurar: " + " y ".join(missing))
+        return escalate(ticket, db, "Falta configurar: " + " y ".join(missing)), None
 
     ticket.mixer_id = mixer.id
     ticket.target_channel = channel
@@ -148,11 +213,14 @@ def start_auto_if_eligible(ticket: DBTicket, db: Session) -> DBTicket:
     ticket.max_attempts = mixer.max_attempts if mixer.max_attempts else 3
     ticket.instrumentName = ticket.instrumentName or instrument_name
 
+    alert_ticket: Optional[DBTicket] = None
     try:
         apply_step(ticket, db)
-    except (AutomationBlocked, MixerError) as error:
+    except (MixerError, OSError) as error:
+        alert_ticket = _handle_connection_failure(ticket, mixer, error, db)
+    except AutomationBlocked as error:
         escalate(ticket, db, str(error))
-    return ticket
+    return ticket, alert_ticket
 
 
 def apply_step(ticket: DBTicket, db: Session) -> DBMixerAction:
@@ -272,7 +340,9 @@ def _record_action(
     )
 
 
-def confirm(ticket: DBTicket, improved: bool, db: Session) -> DBTicket:
+def confirm(
+    ticket: DBTicket, improved: bool, db: Session
+) -> tuple[DBTicket, Optional[DBTicket]]:
     """Procesa la respuesta del músico a un intento."""
     if ticket.auto_state != AUTO_ADJUSTING:
         raise AutomationBlocked("El ticket no está esperando confirmación")
@@ -282,7 +352,7 @@ def confirm(ticket: DBTicket, improved: bool, db: Session) -> DBTicket:
         ticket.auto_state = AUTO_RESOLVED
         ticket.updatedAt = now_ms()
         db.commit()
-        return ticket
+        return ticket, None
 
     maximum = ticket.max_attempts or 3
     if (ticket.attempts or 0) >= maximum:
@@ -295,18 +365,82 @@ def confirm(ticket: DBTicket, improved: bool, db: Session) -> DBTicket:
             )
             .all()
         )
-        return escalate(
-            ticket,
-            db,
-            f"Sin mejora tras {maximum} intentos automáticos "
-            f"({applied_db:+.1f} dB). Se requiere intervención del técnico.",
+        return (
+            escalate(
+                ticket,
+                db,
+                f"Sin mejora tras {maximum} intentos automáticos "
+                f"({applied_db:+.1f} dB). Se requiere intervención del técnico.",
+            ),
+            None,
         )
 
+    alert_ticket: Optional[DBTicket] = None
     try:
         apply_step(ticket, db)
-    except (AutomationBlocked, MixerError) as error:
+    except (MixerError, OSError) as error:
+        mixer = get_mixer(db, ticket.mixer_id)
+        if mixer is not None:
+            alert_ticket = _handle_connection_failure(ticket, mixer, error, db)
+        else:
+            escalate(ticket, db, str(error))
+    except AutomationBlocked as error:
         escalate(ticket, db, str(error))
-    return ticket
+    return ticket, alert_ticket
+
+
+def resolve_connection_ticket(
+    ticket: DBTicket, db: Session
+) -> tuple[list[DBTicket], Optional[DBMixer], Optional[DBTicket]]:
+    """Cierra la alerta de conexión, baja la flag a 0 y reintenta tickets en cola."""
+    mixer = get_mixer(db, ticket.mixer_id)
+    if mixer is not None:
+        try:
+            driver_for(mixer).test_connection()
+        except (MixerError, OSError) as error:
+            raise AutomationBlocked(
+                f"La mesa {mixer.name} ({mixer.ip_address}:{mixer.port}) sigue sin responder. "
+                "Revisa la conexión antes de marcar este aviso como solucionado."
+            ) from error
+        mixer.connection_alert_flag = 0
+
+    ticket.status = STATUS_CLOSED
+    ticket.updatedAt = now_ms()
+    db.commit()
+
+    if mixer is None or not mixer.auto_mode:
+        return [], mixer, None
+
+    waiting = (
+        db.query(DBTicket)
+        .filter(
+            DBTicket.mixer_id == mixer.id,
+            DBTicket.auto_state == AUTO_WAITING_CONNECTION,
+            DBTicket.status.in_([STATUS_ESCALATED, STATUS_OPEN, STATUS_ASSIGNED]),
+            DBTicket.performerId != CONNECTION_TICKET_PERFORMER_ID,
+        )
+        .order_by(DBTicket.createdAt.asc())
+        .all()
+    )
+
+    replayed: list[DBTicket] = []
+    new_alert: Optional[DBTicket] = None
+    for queued in waiting:
+        if (queued.problem or "").strip() not in AUTO_PROBLEMS:
+            continue
+        queued.escalation_reason = None
+        queued.priority = "normal"
+        try:
+            apply_step(queued, db)
+        except (MixerError, OSError) as error:
+            created_alert = _handle_connection_failure(queued, mixer, error, db)
+            if new_alert is None and created_alert is not None:
+                new_alert = created_alert
+        except AutomationBlocked as error:
+            escalate(queued, db, str(error))
+        replayed.append(queued)
+
+    return replayed, mixer, new_alert
 
 
 def takeover(ticket: DBTicket, db: Session) -> DBTicket:

@@ -16,6 +16,11 @@
 
 :root {
   --stage-border: #2f2f2f;
+  --stage-divider: #2f2f2f;
+  --stage-surface-muted: #16161a;
+  --stage-control-bg: #26262b;
+  --stage-control-hover: #32323a;
+  --stage-input-bg: #17171c;
 }
 
 /* Modo Escenario: fondo negro OLED y mayor contraste para poca luz. */
@@ -29,6 +34,11 @@ html[data-theme="stage"] {
   --color-brand-success: #4ade80;
   --color-brand-danger: #f87171;
   --stage-border: #4b5563;
+  --stage-divider: #374151;
+  --stage-surface-muted: #050505;
+  --stage-control-bg: #141414;
+  --stage-control-hover: #222222;
+  --stage-input-bg: #050505;
 }
 
 @keyframes fade-in {

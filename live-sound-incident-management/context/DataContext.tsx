@@ -15,6 +15,7 @@ import {
   UserRole,
   Mixer,
   MixerAction,
+  MixerConnectionStatus,
   MixerState,
   ConnectionTest,
   SyncNamesResult,
@@ -80,6 +81,8 @@ interface DataContextType {
   isLoading: boolean;
   apiError: string | null;
   wsConnected: boolean;
+  mixerStatus: MixerConnectionStatus;
+  refreshMixerStatus: () => Promise<void>;
   lastAlert: TicketAlert | null;
   dismissAlert: () => void;
 
@@ -140,6 +143,8 @@ const defaultContextValue: DataContextType = {
   isLoading: true,
   apiError: null,
   wsConnected: false,
+  mixerStatus: { state: 'unknown' },
+  refreshMixerStatus: noop,
   lastAlert: null,
   dismissAlert: () => {},
   createTicket: async () => ({} as Ticket),
@@ -166,6 +171,7 @@ export const DataContext = createContext<DataContextType>(defaultContextValue);
 
 export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const auth = useContext(AuthContext);
+  const currentUser = auth?.currentUser ?? null;
   const authToken = auth?.authToken ?? null;
 
   const [tickets, setTickets] = useState<Ticket[]>([]);
@@ -176,9 +182,82 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [isLoading, setIsLoading] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
+  const [mixerStatus, setMixerStatus] = useState<MixerConnectionStatus>({
+    state: 'unknown',
+  });
+  const checkingMixerRef = useRef(false);
   const [lastAlert, setLastAlert] = useState<TicketAlert | null>(null);
 
   const dismissAlert = useCallback(() => setLastAlert(null), []);
+
+  const targetMixer = mixers.find((m) => m.auto_mode) ?? mixers[0] ?? null;
+
+  const refreshMixerStatus = useCallback(async () => {
+    if (currentUser?.role !== UserRole.TECNICO || !authToken) {
+      setMixerStatus({ state: 'unknown' });
+      return;
+    }
+    if (!targetMixer) {
+      setMixerStatus({ state: 'none' });
+      return;
+    }
+    if (checkingMixerRef.current) return;
+
+    checkingMixerRef.current = true;
+    const endpoint = `${targetMixer.ip_address}:${targetMixer.port}`;
+    try {
+      const res = await apiFetch<ConnectionTest>(
+        `/mixers/${targetMixer.id}/test?sync_names=false`,
+        { method: 'POST' },
+        authToken
+      );
+      setMixerStatus({
+        state: res.data.ok ? 'connected' : 'disconnected',
+        mixerId: targetMixer.id,
+        mixerName: targetMixer.name,
+        endpoint,
+        latencyMs: res.data.latency_ms ?? null,
+        error: res.data.error ?? null,
+      });
+    } catch (error) {
+      setMixerStatus({
+        state: 'disconnected',
+        mixerId: targetMixer.id,
+        mixerName: targetMixer.name,
+        endpoint,
+        latencyMs: null,
+        error: error instanceof Error ? error.message : 'Error de conexión',
+      });
+    } finally {
+      checkingMixerRef.current = false;
+    }
+  }, [currentUser?.role, authToken, targetMixer]);
+
+  // Comprobación periódica de la mesa activa para el indicador del técnico.
+  useEffect(() => {
+    if (currentUser?.role !== UserRole.TECNICO || !authToken) {
+      setMixerStatus({ state: 'unknown' });
+      return;
+    }
+    if (!targetMixer) {
+      setMixerStatus({ state: 'none' });
+      return;
+    }
+    void refreshMixerStatus();
+    const interval = setInterval(() => {
+      void refreshMixerStatus();
+    }, 10000);
+    return () => clearInterval(interval);
+  }, [
+    currentUser?.role,
+    authToken,
+    targetMixer?.id,
+    targetMixer?.ip_address,
+    targetMixer?.port,
+    targetMixer?.model,
+    targetMixer?.connection_alert_flag,
+    refreshMixerStatus,
+  ]);
 
   const fetchAll = useCallback(async () => {
     try {
@@ -621,6 +700,16 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       { method: 'POST' },
       authToken
     );
+    if (targetMixer?.id === id) {
+      setMixerStatus({
+        state: result.data.ok ? 'connected' : 'disconnected',
+        mixerId: targetMixer.id,
+        mixerName: targetMixer.name,
+        endpoint: `${targetMixer.ip_address}:${targetMixer.port}`,
+        latencyMs: result.data.latency_ms ?? null,
+        error: result.data.error ?? null,
+      });
+    }
     if (result.data.sync) {
       await fetchAll();
     }
@@ -677,6 +766,8 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         isLoading,
         apiError,
         wsConnected,
+        mixerStatus,
+        refreshMixerStatus,
         lastAlert,
         dismissAlert,
         createTicket,
