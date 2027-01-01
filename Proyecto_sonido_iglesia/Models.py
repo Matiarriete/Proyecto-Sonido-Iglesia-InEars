@@ -72,7 +72,8 @@ class UserBase(UserFields):
 
 
 class LoginRequest(BaseModel):
-    user_id: str
+    user_id: Optional[str] = None
+    name: Optional[str] = None
     pin: Optional[str] = None
 
 

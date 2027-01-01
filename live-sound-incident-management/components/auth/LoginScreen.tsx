@@ -1,86 +1,70 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
-import { User, UserRole } from '../../types';
 import { useDataContext } from '../../hooks/useData';
 
-const LoginScreen: React.FC = () => {
-  const { loginWithPin } = useAuth();
-  const { users, instruments, apiError } = useDataContext();
+type AccessMode = 'musico' | 'tecnico';
 
-  const [pinUser, setPinUser] = useState<User | null>(null);
+const LoginScreen: React.FC = () => {
+  const { loginByName } = useAuth();
+  const { apiError } = useDataContext();
+
+  const [mode, setMode] = useState<AccessMode>('musico');
+  const [name, setName] = useState('');
   const [pin, setPin] = useState('');
+  const [pinRequired, setPinRequired] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pinInputRef = useRef<HTMLInputElement>(null);
 
-  const performers = users.filter((u) => u.role === UserRole.INTERPRETE && u.isActive);
-  const technicians = users.filter((u) => u.role === UserRole.TECNICO && u.isActive);
+  const showPinField = mode === 'tecnico' || pinRequired;
 
-  const findInstrumentName = (instrumentId: string | null | undefined) => {
-    const instrument = instruments.find((ins) => ins.id === instrumentId);
-    return instrument ? instrument.name : 'Sin instrumento';
+  const handleModeChange = (nextMode: AccessMode) => {
+    setMode(nextMode);
+    setPin('');
+    setPinRequired(false);
+    setError(null);
   };
 
-  const handleSelectUser = async (user: User) => {
-    setError(null);
-    if (user.role === UserRole.TECNICO && user.has_pin) {
+  const handleNameChange = (value: string) => {
+    setName(value);
+    if (error) setError(null);
+    if (mode === 'musico' && pinRequired) {
+      setPinRequired(false);
       setPin('');
-      setPinUser(user);
+    }
+  };
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const cleaned = name.trim();
+    if (!cleaned) {
+      setError('Introduce tu nombre para acceder.');
       return;
     }
 
     setBusy(true);
-    try {
-      await loginWithPin(user);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo iniciar sesión');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSubmitPin = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!pinUser) return;
-    setBusy(true);
     setError(null);
     try {
-      await loginWithPin(pinUser, pin);
-      setPinUser(null);
-      setPin('');
+      const result = await loginByName(cleaned, showPinField ? pin : undefined);
+      if (!result.ok && result.pinRequired) {
+        setPinRequired(true);
+        setError(result.detail);
+        setTimeout(() => pinInputRef.current?.focus(), 0);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'PIN incorrecto');
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo acceder ya que su nombre no está registrado.'
+      );
     } finally {
       setBusy(false);
     }
   };
-
-  const UserButton: React.FC<{ user: User }> = ({ user }) => (
-    <button
-      onClick={() => handleSelectUser(user)}
-      disabled={busy}
-      className="group w-full text-left p-4 rounded-lg bg-brand-surface border border-[var(--stage-border)] hover:border-brand-primary hover:bg-brand-primary/15 focus:outline-none focus:ring-2 focus:ring-brand-primary transition-colors duration-200 disabled:opacity-60"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-lg font-semibold group-hover:text-brand-primary transition-colors">
-          {user.name}
-        </p>
-        {user.role === UserRole.TECNICO && user.has_pin && (
-          <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--stage-control-bg)] text-brand-text-secondary border border-[var(--stage-border)]">
-            PIN
-          </span>
-        )}
-      </div>
-      <p className="text-sm text-brand-text-secondary">
-        {user.role === UserRole.TECNICO
-          ? 'Técnico'
-          : findInstrumentName(user.instrumentId)}
-      </p>
-    </button>
-  );
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4">
-      <div className="w-full max-w-4xl mx-auto">
+      <div className="w-full max-w-md mx-auto">
         <img
           src="/icons/icon.svg"
           alt="Sonido Iglesia InEars"
@@ -89,103 +73,119 @@ const LoginScreen: React.FC = () => {
         <h1 className="text-3xl sm:text-4xl font-bold text-center mb-2 text-brand-primary">
           Sonido Iglesia InEars
         </h1>
-        <p className="text-center text-brand-text-secondary mb-8">
-          Selecciona tu perfil para entrar
+        <p className="text-center text-brand-text-secondary mb-6">
+          Introduce tu nombre para acceder
         </p>
 
         {apiError && (
-          <div className="mb-6 p-3 rounded bg-red-900/40 text-red-300 text-sm text-center">
+          <div className="mb-4 p-3 rounded-lg bg-red-900/40 border border-brand-danger/50 text-red-300 text-sm text-center">
             Sin conexión con la API: {apiError}
           </div>
         )}
-        {error && !pinUser && (
-          <div className="mb-6 p-3 rounded bg-red-900/40 text-red-300 text-sm text-center">
-            {error}
-          </div>
-        )}
 
-        <div className="grid md:grid-cols-2 gap-8">
-          <div>
-            <h2 className="text-2xl font-semibold mb-4 text-center md:text-left text-brand-accent">
-              Músicos
-            </h2>
-            <div className="space-y-3">
-              {performers.map((user) => (
-                <UserButton key={user.id} user={user} />
-              ))}
-              {performers.length === 0 && (
-                <p className="text-sm text-brand-text-secondary">
-                  No hay músicos activos registrados.
-                </p>
-              )}
-            </div>
-          </div>
-          <div>
-            <h2 className="text-2xl font-semibold mb-4 text-center md:text-left text-brand-accent">
-              Técnicos
-            </h2>
-            <div className="space-y-3">
-              {technicians.map((user) => (
-                <UserButton key={user.id} user={user} />
-              ))}
-              {technicians.length === 0 && (
-                <p className="text-sm text-brand-text-secondary">
-                  No hay técnicos activos registrados.
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {pinUser && (
-        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-          <form
-            onSubmit={handleSubmitPin}
-            className="bg-brand-surface border border-[var(--stage-border)] p-6 rounded-xl shadow-2xl w-full max-w-sm"
+        <form
+          onSubmit={handleSubmit}
+          className="bg-brand-surface border border-[var(--stage-border)] p-6 rounded-xl shadow-2xl space-y-4"
+        >
+          <div
+            className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[var(--stage-input-bg)] border border-[var(--stage-border)]"
+            role="tablist"
+            aria-label="Tipo de acceso"
           >
-            <h3 className="text-xl font-bold mb-1 text-brand-primary">
-              Acceso técnico
-            </h3>
-            <p className="text-sm text-brand-text-secondary mb-4">
-              Introduce el PIN de <span className="font-semibold text-brand-text">{pinUser.name}</span>.
-            </p>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'musico'}
+              onClick={() => handleModeChange('musico')}
+              className={`py-2 text-sm font-semibold rounded-md transition-colors ${
+                mode === 'musico'
+                  ? 'bg-brand-primary text-white'
+                  : 'text-brand-text-secondary hover:text-brand-text'
+              }`}
+            >
+              Músico
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'tecnico'}
+              onClick={() => handleModeChange('tecnico')}
+              className={`py-2 text-sm font-semibold rounded-md transition-colors ${
+                mode === 'tecnico'
+                  ? 'bg-brand-primary text-white'
+                  : 'text-brand-text-secondary hover:text-brand-text'
+              }`}
+            >
+              Técnico
+            </button>
+          </div>
+
+          <div>
+            <label
+              htmlFor="login-name"
+              className="block text-sm font-medium text-brand-text-secondary mb-1.5"
+            >
+              Nombre
+            </label>
             <input
-              type="password"
-              inputMode="numeric"
+              id="login-name"
+              type="text"
               autoFocus
-              value={pin}
-              onChange={(e) => setPin(e.target.value)}
-              placeholder="PIN"
-              className="w-full p-3 text-center text-2xl tracking-widest tabular-nums bg-[var(--stage-input-bg)] text-white border border-[var(--stage-border)] rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary mb-3"
+              autoComplete="username"
+              value={name}
+              onChange={(e) => handleNameChange(e.target.value)}
+              placeholder={mode === 'tecnico' ? 'Ej. admin' : 'Ej. Matias'}
+              className="w-full p-3 bg-[var(--stage-input-bg)] text-brand-text border border-[var(--stage-border)] rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary"
             />
-            {error && (
-              <p className="text-sm text-brand-danger mb-3 text-center">{error}</p>
-            )}
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setPinUser(null);
-                  setPin('');
-                  setError(null);
+          </div>
+
+          {showPinField && (
+            <div>
+              <label
+                htmlFor="login-pin"
+                className="block text-sm font-medium text-brand-text-secondary mb-1.5"
+              >
+                PIN de técnico
+              </label>
+              <input
+                ref={pinInputRef}
+                id="login-pin"
+                type="password"
+                inputMode="numeric"
+                autoComplete="current-password"
+                value={pin}
+                onChange={(e) => {
+                  setPin(e.target.value);
+                  if (error) setError(null);
                 }}
-                disabled={busy}
-                className="flex-1 py-2.5 px-4 rounded-lg bg-[var(--stage-control-bg)] hover:bg-[var(--stage-control-hover)] border border-[var(--stage-border)] text-brand-text font-semibold transition-colors"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={busy || !pin.trim()}
-                className="flex-1 py-2.5 px-4 rounded-lg bg-brand-primary hover:bg-blue-500 text-white font-bold disabled:opacity-50"
-              >
-                {busy ? 'Entrando...' : 'Entrar'}
-              </button>
+                placeholder="PIN"
+                className="w-full p-3 text-center text-xl tracking-widest tabular-nums bg-[var(--stage-input-bg)] text-brand-text border border-[var(--stage-border)] rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary"
+              />
             </div>
-          </form>
-        </div>
-      )}
+          )}
+
+          {error && (
+            <p
+              role="alert"
+              className="p-3 rounded-lg bg-red-900/30 border border-brand-danger/50 text-sm text-brand-danger text-center"
+            >
+              {error}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={busy || !name.trim()}
+            className="w-full py-3 px-4 rounded-lg bg-brand-primary hover:bg-blue-500 text-white font-bold transition-colors disabled:opacity-50"
+          >
+            {busy ? 'Comprobando...' : 'Entrar'}
+          </button>
+
+          <p className="text-xs text-brand-text-secondary text-center">
+            Tu sesión quedará guardada en este dispositivo.
+          </p>
+        </form>
+      </div>
     </div>
   );
 };

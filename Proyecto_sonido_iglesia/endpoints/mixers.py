@@ -129,7 +129,9 @@ async def _broadcast_sync_changes(touched_instruments, touched_users) -> None:
             "instrument.updated", Instrument.model_validate(inst).model_dump()
         )
     for user in touched_users:
-        await hub.broadcast("user.updated", User.model_validate(user).model_dump())
+        await hub.broadcast_technicians(
+            "user.updated", User.model_validate(user).model_dump()
+        )
 
 
 @router.post("/{mixer_id}/test")
