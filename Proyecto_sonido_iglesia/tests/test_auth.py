@@ -1,6 +1,7 @@
-"""Pruebas de autenticación por PIN, ocultación de PIN y auditoría."""
+"""Pruebas de autenticación por nombre/PIN, privacidad de usuarios y auditoría."""
 
 from conftest import make_ticket
+from Models import DBUser
 
 
 def test_technician_login_with_valid_pin_returns_token(anon_client):
@@ -26,6 +27,65 @@ def test_technician_login_with_wrong_pin_fails(anon_client):
         "/auth/login", json={"user_id": "user-tecnico", "pin": "9999"}
     )
     assert response.status_code == 401
+    assert response.json().get("pin_required") is not True
+
+
+def test_technician_login_by_name_requires_pin_then_succeeds(anon_client):
+    # Sin PIN -> pide PIN con flag pin_required=True (sin tildes ni mayúsculas).
+    missing_pin = anon_client.post("/auth/login", json={"name": "tecnico"})
+    assert missing_pin.status_code == 401, missing_pin.text
+    assert missing_pin.json().get("pin_required") is True
+
+    # PIN incorrecto -> 401 sin pin_required.
+    wrong_pin = anon_client.post(
+        "/auth/login", json={"name": "Tecnico", "pin": "0000"}
+    )
+    assert wrong_pin.status_code == 401
+    assert wrong_pin.json().get("pin_required") is not True
+
+    # PIN correcto -> devuelve usuario y token.
+    ok = anon_client.post("/auth/login", json={"name": "TECNICO", "pin": "1234"})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["data"]["token"]
+    assert ok.json()["data"]["user"]["id"] == "user-tecnico"
+
+
+def test_performer_login_by_name_variants(anon_client):
+    for variant in ("Juan", "juan", "  JUAN  "):
+        response = anon_client.post("/auth/login", json={"name": variant})
+        assert response.status_code == 200, response.text
+        body = response.json()["data"]
+        assert body["token"] is None
+        assert body["user"]["id"] == "user-juan"
+        assert body["user"]["has_pin"] is False
+        assert "pin" not in body["user"]
+
+
+def test_login_unregistered_empty_and_inactive_users(anon_client, test_db):
+    empty = anon_client.post("/auth/login", json={"name": "   "})
+    assert empty.status_code == 400
+
+    missing = anon_client.post("/auth/login", json={"name": "NoExiste"})
+    assert missing.status_code == 404
+    assert (
+        missing.json()["detail"]
+        == "No se pudo acceder ya que su nombre no está registrado."
+    )
+
+    session = test_db()
+    session.add(
+        DBUser(
+            id="user-inactivo",
+            name="Inactivo",
+            isActive=False,
+            role="INTERPRETE",
+        )
+    )
+    session.commit()
+    session.close()
+
+    inactive = anon_client.post("/auth/login", json={"name": "inactivo"})
+    assert inactive.status_code == 403
 
 
 def test_performer_login_requires_no_pin(anon_client):
@@ -38,7 +98,11 @@ def test_performer_login_requires_no_pin(anon_client):
     assert "pin" not in body["user"]
 
 
-def test_users_endpoint_never_exposes_pin(client):
+def test_users_endpoint_never_exposes_pin(client, anon_client):
+    # Los usuarios no autenticados no pueden listar ni consultar perfiles.
+    assert anon_client.get("/users/").status_code == 401
+    assert anon_client.get("/users/user-juan").status_code == 401
+
     response = client.get("/users/")
     assert response.status_code == 200, response.text
     users = response.json()["data"]

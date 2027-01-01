@@ -261,10 +261,24 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const fetchAll = useCallback(async () => {
     try {
+      if (!currentUser) {
+        await apiFetch<{ status: string }>('/health', undefined, null);
+        setInstruments([]);
+        ticketsRef.current = [];
+        setTickets([]);
+        setUsers([]);
+        setMixers([]);
+        setApiError(null);
+        return;
+      }
+
+      const isTech = currentUser.role === UserRole.TECNICO && Boolean(authToken);
       const [inst, tick, usr, mix] = await Promise.all([
         apiFetch<Instrument[]>('/instruments/', undefined, authToken),
         apiFetch<Ticket[]>('/tickets/', undefined, authToken),
-        apiFetch<User[]>('/users/', undefined, authToken),
+        isTech
+          ? apiFetch<User[]>('/users/', undefined, authToken)
+          : Promise.resolve({ data: [] as User[], count: 0 }),
         apiFetch<Mixer[]>('/mixers/', undefined, authToken),
       ]);
       setInstruments(inst.data);
@@ -278,7 +292,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     } finally {
       setIsLoading(false);
     }
-  }, [authToken]);
+  }, [currentUser, authToken]);
 
   // Carga inicial y polling de respaldo (30 s si WS activo, 5 s si no).
   useEffect(() => {
@@ -290,13 +304,21 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   // Conexión WebSocket en tiempo real con reconexión exponencial y ping.
   useEffect(() => {
+    if (!currentUser) {
+      setWsConnected(false);
+      return;
+    }
+
     let cancelled = false;
     let socket: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let pingTimer: ReturnType<typeof setInterval> | null = null;
     let backoffMs = 1000;
 
-    const wsUrl = `${API_BASE_URL.replace(/^http/i, 'ws')}/ws`;
+    const baseWsUrl = `${API_BASE_URL.replace(/^http/i, 'ws')}/ws`;
+    const wsUrl = authToken
+      ? `${baseWsUrl}?token=${encodeURIComponent(authToken)}`
+      : baseWsUrl;
 
     const clearPing = () => {
       if (pingTimer) {
@@ -374,7 +396,11 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           } else if (message.type === 'instrument.updated' && message.data) {
             const inst = message.data as Instrument;
             setInstruments((prev) => upsertById(prev, inst));
-          } else if (message.type === 'user.updated' && message.data) {
+          } else if (
+            message.type === 'user.updated' &&
+            message.data &&
+            currentUser.role === UserRole.TECNICO
+          ) {
             const usr = message.data as User;
             setUsers((prev) => upsertById(prev, usr, true));
           } else if (message.type === 'mixer.updated' && message.data) {
@@ -430,7 +456,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         // Nada adicional.
       }
     };
-  }, []);
+  }, [currentUser, authToken]);
 
   // ------------------------------------------------------------------
   // Tickets

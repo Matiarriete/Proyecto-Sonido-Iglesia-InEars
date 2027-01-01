@@ -1,8 +1,9 @@
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 import Responses
+from auth import decode_token
 from db import ensure_schema
 from endpoints.auth import router as auth_router
 from endpoints.instruments import router as instrument_router
@@ -41,9 +42,26 @@ async def mixer_error_handler(request: Request, error: MixerError):
     return JSONResponse(status_code=503, content={"detail": str(error)})
 
 
+def _is_technician_socket(websocket: WebSocket) -> bool:
+    token = websocket.query_params.get("token")
+    if not token:
+        auth_header = websocket.headers.get("authorization", "")
+        parts = auth_header.strip().split(" ", 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            token = parts[1].strip()
+    if not token:
+        return False
+    try:
+        payload = decode_token(token)
+    except HTTPException:
+        return False
+    return payload.get("role") == "TECNICO"
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
-    await hub.connect(websocket)
+    is_tech = _is_technician_socket(websocket)
+    await hub.connect(websocket, is_technician=is_tech)
     try:
         await websocket.send_json({"type": "connected"})
         while True:

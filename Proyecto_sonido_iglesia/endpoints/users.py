@@ -11,14 +11,21 @@ router = APIRouter(prefix="/users", tags=["users"])
 
 
 @router.get("/")
-def get_users(db: Session = Depends(get_db)):
+def get_users(
+    db: Session = Depends(get_db),
+    _tech: DBUser = Depends(require_technician),
+):
     items_orm = db.query(DBUser).order_by(DBUser.id.desc()).all()
     items = [User.model_validate(o) for o in items_orm]
     return Responses.set_response_items(items)
 
 
 @router.get("/{user_id}")
-async def get_user(user_id: str, db: Session = Depends(get_db)):
+async def get_user(
+    user_id: str,
+    db: Session = Depends(get_db),
+    _tech: DBUser = Depends(require_technician),
+):
     item_orm = db.query(DBUser).filter(DBUser.id == user_id).first()
     if item_orm:
         item = User.model_validate(item_orm)
@@ -46,7 +53,7 @@ async def create_user(
     db.commit()
     db.refresh(orm_inst)
     payload = User.model_validate(orm_inst)
-    await hub.broadcast("user.updated", payload.model_dump())
+    await hub.broadcast_technicians("user.updated", payload.model_dump())
     return Responses.set_response_unique(payload)
 
 
@@ -75,5 +82,5 @@ async def update_user(
     db.commit()
     db.refresh(item_orm)
     payload = User.model_validate(item_orm)
-    await hub.broadcast("user.updated", payload.model_dump())
+    await hub.broadcast_technicians("user.updated", payload.model_dump())
     return Responses.set_response_unique(payload)
